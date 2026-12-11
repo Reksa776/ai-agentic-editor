@@ -203,6 +203,8 @@ function contentKey(text: string): string {
 function cleanPoint(value: string): string {
   const text = value
     .replace(LEAD_IN, '')
+    // A labelled field ("Topik: …", "Tema: …") names the subject, it is not a talking point.
+    .replace(/^\s*(?:topik|tema|judul|topic|subject)\s*[:：]\s*/i, '')
     // List markers ("1.", "2)", "- ") are formatting, not spoken words.
     .replace(/(^|[.!?]\s+)\d{1,2}[.)]\s+/g, '$1')
     .replace(/^\s*[-•*·]\s+/, '')
@@ -307,6 +309,58 @@ function withOrdinal(sentence: string, ordinal: string): string {
 }
 
 /**
+ * Framing lines for a calm explainer: preview, restatement and transitions. They add spoken depth to
+ * two or three short points without inventing facts, which is exactly what the reference style does
+ * (question hook, one point per beat, recap, soft CTA).
+ */
+const NARRATION_DEPTH = {
+  id: {
+    preview: (count: string) => `Ada ${count} hal yang perlu kamu tahu.`,
+    echo: [
+      'Poin ini singkat, tapi penting untuk diingat.',
+      'Kalau diingat dari awal, sisanya jadi lebih mudah diikuti.',
+    ],
+    bridge: 'Sekarang, lanjut ke poin berikutnya.',
+    recapLead: 'Jadi,',
+    // A brief with no points still needs a read: these lines frame the topic without adding a claim.
+    topic: [
+      'Kita bahas pelan-pelan, dari hal yang paling dasar.',
+      'Nama ini mungkin sudah pernah kamu dengar.',
+      'Yang penting, pahami dulu intinya sebelum lanjut.',
+      'Kalau dasarnya sudah jelas, sisanya lebih mudah diikuti.',
+    ],
+  },
+  en: {
+    preview: (count: string) => `There are ${count} things worth knowing.`,
+    echo: [
+      'It is a short point, but an important one.',
+      'Remember it early and the rest is easier to follow.',
+    ],
+    bridge: 'Now, on to the next point.',
+    recapLead: 'So,',
+    topic: [
+      "Let's take it slowly, starting from the basics.",
+      'You may have heard this name before.',
+      'What matters is understanding the idea before moving on.',
+      'Once the basics are clear, the rest is easier to follow.',
+    ],
+  },
+} as const;
+
+/** Recap/preview lines are structure, not content: overlays must not use them as main points. */
+const DEPTH_LINE = /(?:ada\s+(?:satu|dua|tiga|empat)\s+hal|poin\s+ini\s+singkat|tapi\s+penting\s+untuk\s+diingat|kalau\s+diingat\s+dari\s+awal|sisanya\s+jadi\s+lebih\s+mudah\s+diikuti|lanjut\s+ke\s+poin\s+berikutnya|there\s+(?:are|is)\s+\w+\s+things|it\s+is\s+a\s+short\s+point|an\s+important\s+one|remember\s+it\s+early|the\s+rest\s+is\s+easier\s+to\s+follow|on\s+to\s+the\s+next\s+point|^jadi,|^so,|^sekarang,|^now,)/i;
+
+export function isNarrationDepthLine(sentence: string): boolean {
+  return DEPTH_LINE.test(sentence.trim());
+}
+
+function countWord(count: number, language: VoiceOverLanguage): string {
+  const id = ['satu', 'dua', 'tiga', 'empat'];
+  const en = ['one', 'two', 'three', 'four'];
+  return (language === 'id' ? id : en)[Math.max(0, Math.min(3, count - 1))];
+}
+
+/**
  * Deterministic "AI auto-director" narration written from the prompt itself.
  *
  * An explicit user script always wins and is used verbatim. Otherwise the script is the user's own
@@ -330,8 +384,9 @@ export function planVoiceOverScript(
   // Soft budget: the scene grows to the real narration length, so the user's points are never cut
   // just to hit the target duration. Only a genuinely long read is trimmed.
   const calm = settings.pace === 'calm';
-  // A calm read needs fewer words per second (and shorter clauses) so the pauses stay audible.
-  const budgetWords = Math.max(36, Math.min(500, Math.round(durationSec * (calm ? 1.9 : WORDS_PER_SECOND * 1.5))));
+  // A calm read needs fewer words per second (and shorter clauses) so the pauses stay audible. The
+  // budget is the target, not a ceiling: a two-line brief must still fill a 38s explainer.
+  const budgetWords = Math.max(14, Math.min(500, Math.round(durationSec * (calm ? 1.9 : WORDS_PER_SECOND * 1.5))));
   const id = settings.language === 'id';
   const topic = briefTopic(brief, settings.language, projectName);
   const cta = briefCta(brief);
@@ -364,18 +419,51 @@ export function planVoiceOverScript(
   // The prompt's own CTA is spoken verbatim; no generic "follow now" is ever appended.
   const closing = cta ? spokenSentence(cta, calm ? 16 : 22) : '';
 
-  // Trim to the narration budget without dropping the framing line or the CTA.
+  // Fill the spoken budget with structure around the points (preview, one restatement per point,
+  // a transition and a recap) so a calm explainer reaches its target length instead of ending after
+  // two short lines. Only the framing is added: the user's own points are never rewritten.
+  const depth = id ? NARRATION_DEPTH.id : NARRATION_DEPTH.en;
+  const preview = points.length >= 2 ? depth.preview(countWord(points.length, settings.language)) : '';
+  const recapPoints = points.length >= 2
+    ? points
+        .map((point) => spokenSentence(point, calm ? 14 : 26).replace(/[.!?]+$/, ''))
+        .filter(Boolean)
+    : [];
+  const recap = recapPoints.length
+    ? endSentence(`${depth.recapLead} ${recapPoints[0].charAt(0).toLowerCase()}${recapPoints[0].slice(1)}${
+        recapPoints.length > 1 ? `, lalu ${recapPoints[1].charAt(0).toLowerCase()}${recapPoints[1].slice(1)}` : ''
+      }`)
+    : '';
+
+  // Add lines in reading order while they fit the budget, so the read fills the scene without a
+  // long tail of silence. The CTA is always kept: it is the one line the brief explicitly asked for.
   const kept: string[] = [lead];
-  let used = words(lead).length + (closing ? words(closing).length : 0);
-  for (const sentence of body) {
+  let used = words(lead).length;
+  const add = (sentence: string): boolean => {
+    if (!sentence) return false;
     const count = words(sentence).length;
-    if (kept.length > 1 && used + count > budgetWords) break;
+    if (kept.length > 1 && used + count > budgetWords) return false;
     kept.push(sentence);
     used += count;
-  }
+    return true;
+  };
+
+  add(preview);
+  // No listed points: hold the read together with topic framing instead of ending after one line.
+  if (!body.length) depth.topic.forEach(add);
+  body.forEach((sentence, index) => {
+    if (!add(sentence)) return;
+    add(depth.echo[index % depth.echo.length]);
+    if (index < body.length - 1) add(depth.bridge);
+  });
+  add(recap);
   if (closing) kept.push(closing);
+
   return kept.join(' ');
 }
+
+/** A closing call to action is not a "poin" beat, so it is kept off the point markers. */
+const CTA_START = /^\s*(?:simpan|save|ikuti|follow|subscribe|klik|click|download|unduh|kunjungi|visit|daftar|sign\s*up|beli|order|pesan|bagikan|share|like|komen|comment)\b/i;
 
 /**
  * Short on-screen beats taken from the narration, used for motion graphics/cartoon speech.
@@ -385,7 +473,14 @@ export function planVoiceOverScript(
  */
 export function scriptBeats(script: string): VoiceOverBeats {
   const stripOrdinal = /^(?:pertama|kedua|ketiga|keempat|first|second|third|fourth)\b[,;:]?\s*/i;
-  const sentences = splitClauses(script)
+  // Filter at sentence level before splitting: a depth line is one whole sentence, and splitting it
+  // on its commas leaves a fragment ("tapi penting untuk diingat") that would read like a main point.
+  const sentences = script
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !/^\s*(?:jadi,|so,)/i.test(sentence))
+    .filter((sentence) => !isNarrationDepthLine(sentence))
+    .filter((sentence) => !CTA_START.test(sentence))
+    .flatMap((sentence) => splitClauses(sentence))
     .map((sentence) => sentence.replace(/[.!?]+$/, '').replace(stripOrdinal, '').trim())
     .filter(Boolean);
   const content = sentences.slice(1);

@@ -290,9 +290,17 @@ export function buildLocalOption(
   );
 
   const voiceFrames = voiceover ? Math.max(1, Math.round(voiceover.durationSec * fps)) : 0;
-  // Narration defines the scene length; a short tail lets the last caption breathe.
+  // Narration defines the scene length; a short tail lets the last caption breathe. A read that lands
+  // slightly short of the requested target holds the closing card instead of shrinking the video, but
+  // the hold is capped (15%, max 6s) so the edit never ends on a long silent tail.
+  const tailFrames = Math.max(2, Math.round(fps * 0.25));
+  const targetFrames = Math.round((context.targetSeconds ?? 0) * fps);
+  const maxHoldFrames = Math.min(Math.round(fps * 6), Math.round(fps * Math.max(2.5, (context.targetSeconds ?? 0) * 0.15)));
   const sceneFrames = voiceover
-    ? voiceFrames + Math.max(2, Math.round(fps * 0.25))
+    ? Math.max(
+        voiceFrames + tailFrames,
+        targetFrames > 0 && targetFrames - voiceFrames <= maxHoldFrames ? targetFrames : 0,
+      )
     : hasFootage
       ? Math.max(1, footageEnd)
       : Math.max(1, Math.round((context.targetSeconds ?? targetDurationSeconds(context.prompt || '')) * fps));
@@ -340,8 +348,9 @@ export function buildLocalOption(
 
   const captions: CaptionClip[] = [];
   if (config.withCaptions && voiceover) {
-    // Captions follow the narration script so they stay in sync with the spoken words.
-    captions.push(...captionClipsForScript(voiceover.script, sceneFrames / fps, fps, config.captionStyle, config.wordsPerCaption));
+    // Captions follow the spoken words, so they end with the audio instead of drifting across the
+    // held closing card.
+    captions.push(...captionClipsForScript(voiceover.script, voiceover.durationSec, fps, config.captionStyle, config.wordsPerCaption));
   } else if (config.withCaptions && transcript.words.length && hasFootage) {
     const words = transcript.words
       .filter((word) => Number.isFinite(word.start) && Number.isFinite(word.end) && word.end > word.start)

@@ -48,12 +48,14 @@ Built-in skills **Motion Graphics Director** and **Cartoon Animation Director** 
 
 `slow-explainer` reproduces a calm reference edit such as `Butter_3D_...mp4` (vertical 1080x1920, ~38.4s):
 
-- **Tempo** — about 5 visual beats per minute (`cutsPerMinute: 5`), a `minHoldSeconds` of 11 and one highlight every 12s, so each take holds for 10–14 seconds. No wipe/zoom breaks, no punch-in zoom, and silence trimming is relaxed to 2.6s so pauses survive; without Voice Over the target duration defaults to 38.4s.
+- **Tempo** — about 5 visual beats per minute (`cutsPerMinute: 5`), a `minHoldSeconds` of 11 and an `overlayCadenceSeconds` of 12, so each take holds for 4–8 seconds inside a 10–14s cadence. Points are spread across the scene (not on a fixed grid) so every point gets exactly one marker and no marker overlaps the closing CTA. No wipe/zoom breaks, no punch-in zoom, and silence trimming is relaxed to 2.6s so pauses survive; without Voice Over the target duration defaults to 38.4s.
 - **Motion graphic** — one clean title card that reveals gently and then holds, a full-length top progress line, one `highlight` marker per main point (`POIN 1/2/3` from the narration beats) and a soft closing CTA. All layers use `entrance: 'gentle'` and stay inside the vertical safe zone (y 14–72).
 - **Cartoon** — one expressive character on the upper right (`x ≈ 79`, `y ≈ 42`, `scale ≈ 0.58`, clear of the y 58–68 highlight lane) with a wave/point pose, a short speech bubble, and a single comic burst (`popup` + `comic-lines`) on the punchline near the end. Suppressed by a "tanpa kartun" brief.
-- **Narration** — the preset sets `pace: 'calm'` on the voice-over: TTS rate 0.94 (instead of the default/energetic 1.0–1.12), clauses capped at ~14 words with a pause between points, and a soft CTA. Gemini TTS is still preferred when `GEMINI_API_KEY` is set, with automatic `edge-tts` fallback.
+- **Narration** — the preset sets `pace: 'calm'` on the voice-over: TTS rate 0.94 (instead of the default/energetic 1.0–1.12), clauses capped at ~14 words with a pause between points, and a soft CTA. The script is budgeted at `duration × 1.9` words and filled with the brief's own points plus neutral framing (preview, one restatement per point, transition, recap), so a two-line brief still reads for the full 38s instead of ending after ~13s; the framing lines are filtered out of the on-screen `POIN 1/2/3` beats. When the rendered audio still lands slightly short, the closing card holds to the target (capped at 15%/6s) instead of shrinking the video. Gemini TTS is still preferred when `GEMINI_API_KEY` is set, with automatic `edge-tts` fallback.
 
 The same direction is injected into the AI Director prompt as a `Style preset` block, so the Claude Code/MCP path and the deterministic local fallback produce the same tempo.
+
+The reference analysis behind these numbers lives in `.claude/skills/butter-video-style/SKILL.md`: ffprobe facts (1080x1920, 30 fps, 38.37s), the nine measured beats, the typography/caption/character layout, the narration grammar, and a brief template plus QA checklist for this repo.
 
 MCP tools available to Claude Code:
 

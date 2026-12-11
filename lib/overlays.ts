@@ -275,13 +275,22 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
       entrance: 'gentle',
     }));
 
-    // 3. Main points, one per long-take beat, each held long enough to actually be read.
-    const beatGap = Math.round(fps * Math.max(slowSpec.overlayCadenceSeconds, slowSpec.minHoldSeconds));
-    for (let index = 0; index < Math.min(3, beats.length); index += 1) {
+    // 3. Main points, one per long-take beat. They are spread across the scene (not on a fixed 12s
+    // grid) so every point lands exactly once, each hold stays inside the preset cadence and no two
+    // markers — or the closing CTA — ever overlap.
+    const ctaReserve = Math.round(fps * 4.6);
+    const beatSpan = Math.max(0, durationFrames - titleFrames - ctaReserve);
+    const beatCount = Math.min(3, beats.length);
+    const beatGap = beatCount
+      ? Math.min(Math.round(fps * slowSpec.overlayCadenceSeconds), Math.floor(beatSpan / beatCount))
+      : 0;
+    const beatHold = Math.max(Math.round(fps * 3), Math.min(Math.round(fps * slowSpec.minHoldSeconds), beatGap - Math.round(fps)));
+    for (let index = 0; index < beatCount; index += 1) {
+      if (beatGap < Math.round(fps * 3)) break;
       const start = titleFrames + index * beatGap;
       const room = durationFrames - start;
       if (room < Math.round(fps * 2.5)) break;
-      motionGraphics.push(motion('highlight', { start, duration: Math.min(Math.round(fps * 6.4), room) }, {
+      motionGraphics.push(motion('highlight', { start, duration: Math.min(beatHold, room) }, {
         text: beats[index],
         subtext: `POIN ${index + 1}`,
         accent: index % 2 === 1 ? secondAccent : slowAccent,
@@ -294,10 +303,11 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
       }));
     }
 
-    // 4. Soft CTA on the last beat, never a shouted badge.
+    // 4. Soft CTA on the last beat, never a shouted badge. It starts exactly at the reserved tail
+    // used to space the point markers, so no marker can run into it.
     const ctaStart = Math.min(
       durationFrames - 1,
-      Math.max(titleFrames + Math.round(fps), durationFrames - Math.round(fps * 7)),
+      Math.max(titleFrames + Math.round(fps), durationFrames - ctaReserve),
     );
     if (durationFrames - ctaStart >= Math.round(fps * 2.5)) {
       motionGraphics.push(motion('callout', { start: ctaStart, duration: Math.min(Math.round(fps * 4.6), durationFrames - ctaStart) }, {
@@ -305,7 +315,8 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
         subtext: 'SIMPAN UNTUK NANTI',
         accent: slowAccent,
         direction: 'right',
-        x: 50,
+        // Left of the character column (x ≈ 79) so the closing CTA never sits on top of it.
+        x: 34,
         y: 34,
         scale: 0.9,
         rotation: 0,
@@ -510,7 +521,8 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
       }));
     }
 
-    // Punchline: the single loud comic beat of the edit, on the character side near the end.
+    // Punchline: the single loud comic beat of the edit. It lands in the top band (like the
+    // reference's headline) so it never collides with the character, the point markers or the CTA.
     const punchDuration = Math.min(Math.round(fps * 3.6), durationFrames);
     const punchStart = Math.max(0, durationFrames - punchDuration);
     cartoons.push(cartoon('popup', { start: punchStart, duration: punchDuration }, {
@@ -518,10 +530,10 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
       subtext: cleanLine(narration?.callout || 'CATAT INI', 22),
       effect: slowSpec.cartoon.punchlineEffect,
       palette: 'comic',
-      x: 32,
-      y: 34,
+      x: 50,
+      y: 18,
       scale: 0.78,
-      rotation: 2,
+      rotation: 0,
       entrance: 'gentle',
     }));
     cartoons.push(cartoon('effect', { start: punchStart, duration: punchDuration }, {
