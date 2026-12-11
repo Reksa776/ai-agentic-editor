@@ -1,0 +1,4 @@
+import {NextRequest} from 'next/server';import {readTimeline,writeTimeline} from '@/lib/projects';import {publish} from '@/lib/events';
+export const runtime='nodejs';
+export async function GET(_r:NextRequest,{params}:{params:Promise<{id:string}>}){const {id}=await params;try{return Response.json(await readTimeline(id))}catch{return Response.json({error:'Project not found'},{status:404})}}
+export async function PUT(r:NextRequest,{params}:{params:Promise<{id:string}>}){const {id}=await params;try{const t=await r.json();if(t.projectId!==id||!t.tracks||!Array.isArray(t.tracks.video)||!Array.isArray(t.tracks.captions))return Response.json({error:'Invalid timeline payload'},{status:400});const saved=await writeTimeline(id,t);publish(id,'timeline-updated',saved);return Response.json(saved)}catch(e){return Response.json({error:String(e)},{status:400})}}

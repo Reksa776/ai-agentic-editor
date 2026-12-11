@@ -1,0 +1,2 @@
+@import "tailwindcss";
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#090b10;color:#e8ebf2;font-family:Inter,ui-sans-serif,system-ui,sans-serif}.panel{background:#11151d;border:1px solid #242b38;border-radius:12px}.muted{color:#9099aa}

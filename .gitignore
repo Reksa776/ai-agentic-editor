@@ -1,0 +1,9 @@
+.next/
+node_modules/
+.env*
+!.env.example
+
+.venv-capcut/
+
+# Local Python venv used for the Edge TTS CLI fallback path.
+.venv/
