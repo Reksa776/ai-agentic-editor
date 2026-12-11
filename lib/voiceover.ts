@@ -93,6 +93,42 @@ export function normalizeVoiceOverSettings(value: unknown): VoiceOverSettings {
   return { enabled: raw.enabled !== false, language, style, script, pace };
 }
 
+/**
+ * Indonesian vs English markers. The brief is the source of truth for the spoken language, so a
+ * stale client setting (`language: 'en'`) can never turn an Indonesian brief into an English read.
+ */
+const INDONESIAN_MARKERS = /\b(?:yang|dan|atau|dengan|untuk|agar|supaya|dari|pada|dalam|ini|itu|adalah|tidak|bisa|boleh|kamu|kalian|kita|kami|saya|aku|anda|cara|akan|sudah|belum|lebih|paling|juga|karena|kalau|jika|saat|ketika|kenapa|bagaimana|mengapa|tapi|tetapi|namun|jadi|masih|hanya|semua|setiap|tanpa|antara|serta|para|banyak|penting|awal|akhir|buat|bikin|tentang|mengenai|pakai|memakai|sekarang|orang|anak|hari|waktu|hal|poin|contoh|langkah|manfaat|gejala|tips|simpan|ikuti|tonton|pahami|kenali|tangani|hindari|pilih|jangan|di|ke)\b/gi;
+const INDONESIAN_SUFFIX = /\b[a-z]{4,}(?:nya|lah|kah|pun)\b/gi;
+const INDONESIAN_PREFIX = /\b(?:meng|meny|mem|men|ber|ter|peng|peny|pem|pen|per)[a-z]{4,}\b/gi;
+const ENGLISH_MARKERS = /\b(?:the|and|or|with|for|this|that|these|those|is|are|was|were|you|your|we|our|they|their|it|how|why|what|when|where|which|from|to|of|in|on|at|about|can|will|should|must|do|does|did|not|don't|doesn't|tips|step|steps|guide|learn|know|need|make|using|use|save|share|watch|avoid|spot|handle|right)\b/gi;
+
+/** Scripts of two or more clear markers win; a short or mixed sample stays undecided (`null`). */
+export function detectScriptLanguage(text: string): VoiceOverLanguage | null {
+  const sample = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}'’-]+/gu, ' ')} `;
+  const count = (pattern: RegExp) => (sample.match(pattern) || []).length;
+  const idScore = count(INDONESIAN_MARKERS) + count(INDONESIAN_SUFFIX) + count(INDONESIAN_PREFIX);
+  const enScore = count(ENGLISH_MARKERS);
+  if (idScore >= 2 && idScore >= enScore) return 'id';
+  if (enScore >= 2 && enScore >= idScore * 1.5) return 'en';
+  return null;
+}
+
+/**
+ * Spoken language of a generation: a typed script wins, then the brief's own language, then the
+ * requested setting (Indonesian by default). An Indonesian brief is always read in Bahasa Indonesia.
+ */
+export function resolveVoiceOverLanguage(
+  brief: string,
+  requested: VoiceOverLanguage = 'id',
+  manualScript = '',
+): VoiceOverLanguage {
+  if (manualScript.trim()) {
+    const spoken = detectScriptLanguage(manualScript);
+    if (spoken) return spoken;
+  }
+  return detectScriptLanguage(brief) ?? requested;
+}
+
 function words(text: string): string[] {
   return text.split(/\s+/).map((word) => word.trim()).filter(Boolean);
 }
@@ -126,7 +162,7 @@ const plainWord = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu
  */
 const TRAILING_FILLERS = new Set([
   'dan', 'dengan', 'yang', 'untuk', 'agar', 'supaya', 'dari', 'pada', 'di', 'ke', 'saat', 'ketika',
-  'atau', 'ini', 'itu', 'the', 'and', 'or', 'with', 'for', 'to', 'of', 'in', 'on', 'a', 'an',
+  'atau', 'ini', 'itu', 'dalam', 'tentang', 'mengenai', 'the', 'and', 'or', 'with', 'for', 'to', 'of', 'in', 'on', 'a', 'an',
 ]);
 
 /** Drop "dalam", "dan", "kuat" style filler left at the edges of an instruction clause. */
@@ -211,8 +247,8 @@ function cleanPoint(value: string): string {
     .replace(LEAD_IN, '')
     // A labelled field ("Topik: …", "Tema: …") names the subject, it is not a talking point.
     .replace(/^\s*(?:topik|tema|judul|topic|subject)\s*[:：]\s*/i, '')
-    // List markers ("1.", "2)", "- ") are formatting, not spoken words.
-    .replace(/(^|[.!?]\s+)\d{1,2}[.)]\s+/g, '$1')
+    // List markers ("1.", "2)", "- ") are formatting, not spoken words, even inline.
+    .replace(/(^|[.!?\s])\d{1,2}[.)]\s+/g, '$1')
     .replace(/^\s*[-•*·]\s+/, '')
     .replace(PROMPT_NOISE, ' ')
     .replace(BRIEF_MEDIA, ' ')
@@ -226,12 +262,18 @@ function cleanPoint(value: string): string {
   return trimFillers(text).replace(/^[,;:\-–\s]+|[,;:\-–\s]+$/g, '');
 }
 
+/** A one-line brief separates its points with spaces ("… awal 2) …"): give each marker its own line. */
+function listSeparated(brief: string): string {
+  return brief.replace(/[ \t]+(?=\d{1,2}[.)][ \t])/g, '\n');
+}
+
 /** Numbered/bulleted points the user listed in the brief ("1. …", "2) …", "- …"). */
 function briefListItems(brief: string): string[] {
   const items: string[] = [];
   LIST_ITEM_PATTERN.lastIndex = 0;
+  const source = listSeparated(brief);
   let match: RegExpExecArray | null;
-  while ((match = LIST_ITEM_PATTERN.exec(brief))) {
+  while ((match = LIST_ITEM_PATTERN.exec(source))) {
     const value = match[1].trim();
     if (value) items.push(value);
   }
@@ -240,7 +282,7 @@ function briefListItems(brief: string): string[] {
 
 function withoutListItems(brief: string): string {
   LIST_ITEM_PATTERN.lastIndex = 0;
-  return brief.replace(LIST_ITEM_PATTERN, ' ');
+  return listSeparated(brief).replace(LIST_ITEM_PATTERN, ' ');
 }
 
 const TOPIC_FIELD = /^[ \t]*(?:topik|tema|judul|topic|subject)[ \t]*[:：][ \t]*(.+)$/im;
@@ -277,11 +319,14 @@ function briefTopic(brief: string, language: VoiceOverLanguage, projectName: str
 function briefPoints(brief: string, topic: string, cta: string | null): string[] {
   const topicKey = plainWords(topic);
   const ctaKey = cta ? contentKey(cta) : '';
+  // The CTA is spoken once, as the closing line: remove it from the brief first, otherwise a list
+  // item that ends with "… CTA: Simpan video ini" swallows it into the last point.
+  const source = cta ? brief.replace(cta, ' ') : brief;
   const candidates = [
-    ...briefListItems(brief).map((item) => cleanPoint(item)),
+    ...briefListItems(source).map((item) => cleanPoint(item)),
     // The first free clause is the topic only when no labelled topic exists.
-    ...splitClauses(narrationSource(withoutListItems(withoutLabelledLines(brief))))
-      .slice(TOPIC_FIELD.test(brief) ? 0 : 1)
+    ...splitClauses(narrationSource(withoutListItems(withoutLabelledLines(source))))
+      .slice(TOPIC_FIELD.test(source) ? 0 : 1)
       .map((clause) => cleanPoint(clause)),
   ];
   const points: string[] = [];
@@ -298,16 +343,21 @@ function briefPoints(brief: string, topic: string, cta: string | null): string[]
   return points;
 }
 
+/** "CTA di akhir" / "CTA at the end" only says where the card goes; it is not a spoken line. */
+const CTA_PLACEMENT = /^(?:(?:di|pada|ke|at|in|on|near|towards?)\s+)?(?:bagian\s+)?(?:akhir|awal|penutup|end|start|beginning|closing|last|ending)\b/i;
+
 /** Explicit call to action from the prompt ("CTA: …", "Follow sekarang"), when it really has one. */
 export function briefCta(brief: string): string | null {
-  const labelled = CTA_PREFIX.exec(brief);
-  if (labelled) {
+  // Every labelled CTA is checked: "CTA di akhir" is a placement note, the next "CTA: Simpan …" is the line.
+  const pattern = new RegExp(CTA_PREFIX.source, 'gi');
+  let labelled: RegExpExecArray | null;
+  while ((labelled = pattern.exec(brief))) {
     const tail = brief.slice(labelled.index + labelled[0].length).split(/[\n]|(?<=[.!?])\s+/)[0];
+    // "Simpan video ini" loses "video" to the noise filter: a labelled CTA is the user's own line.
+    const raw = tail.replace(/^[\s"“'‘]+|[\s"”'’.!?]+$/g, '').replace(/\s+/g, ' ');
+    if (words(raw).length >= 2 && words(raw).length <= 20 && !CTA_PLACEMENT.test(raw)) return raw;
     const value = cleanPoint(tail);
     if (meaningfulWords(value) >= 2) return value;
-    // "Simpan video ini" loses "video" to the noise filter: a labelled CTA is still the user's line.
-    const raw = tail.replace(/^[\s"“'‘]+|[\s"”'’.!?]+$/g, '').replace(/\s+/g, ' ');
-    if (words(raw).length >= 2 && words(raw).length <= 20) return raw;
   }
   const clause = splitClauses(narrationSource(brief)).find((candidate) => CTA_VERB.test(candidate));
   if (!clause) return null;
@@ -489,8 +539,10 @@ export function planVoiceOverScript(
 
   // The prompt's own CTA is spoken verbatim; no generic "follow now" is ever appended.
   // A labelled CTA the noise filter would gut ("Simpan video ini" -> "Simpan") is spoken as written.
+  // A short CTA is the user's own line, spoken verbatim: the noise filter would drop words like
+  // "video" ("Simpan video ini untuk nanti" must not become "Simpan ini untuk nanti").
   const closing = cta
-    ? (meaningfulWords(cleanPoint(cta)) >= 2 ? spokenSentence(cta, calm ? 16 : 22) : endSentence(capitalize(cta)))
+    ? (words(cta).length <= 12 ? endSentence(capitalize(cta)) : spokenSentence(cta, calm ? 16 : 22))
     : '';
 
   // Fill the spoken budget with structure around the points (hook question, preview, one
@@ -781,35 +833,68 @@ const EDGE_VOICES: Record<VoiceOverLanguage, { warm: string; energetic: string }
 };
 
 /**
+ * A locale-carrying voice name (`id-ID-GadisNeural`, `en-US-AriaNeural`) must match the script
+ * language; language-agnostic names (`Kore`, `Puck`, `nova`, `onyx`) always pass.
+ */
+function voiceFitsLanguage(voice: string, language: VoiceOverLanguage): boolean {
+  const match = /^([a-z]{2,3})(?:-[a-z0-9]{2,8})?[-_]/i.exec(voice);
+  return !match || match[1].toLowerCase() === language;
+}
+
+/** The provider's built-in voice for this language/style, ignoring every env override. */
+function defaultVoice(provider: VoiceOverProvider, settings: VoiceOverSettings, variant: VoiceOverVariant): string {
+  const energetic = settings.style === 'energik' || variant === 'opsi-2';
+  if (provider === 'edge') return EDGE_VOICES[settings.language][energetic ? 'energetic' : 'warm'];
+  if (provider === 'gemini') return energetic ? GEMINI_VOICES.energetic : GEMINI_VOICES.warm;
+  if (provider === 'openai') return energetic ? 'onyx' : 'nova';
+  if (provider === 'elevenlabs') return '21m00Tcm4TlvDq8ikWAM';
+  return settings.style;
+}
+
+/**
  * Edge voice order: `EDGE_TTS_VOICE_ID` / `EDGE_TTS_VOICE_EN` (per language) → `EDGE_TTS_VOICE` →
  * `TTS_VOICE` (shared with other providers) → style default. Any valid Edge voice can be forced,
- * e.g. `EDGE_TTS_VOICE_EN=en-US-AnaNeural` for a brighter read.
+ * e.g. `EDGE_TTS_VOICE_EN=en-US-AnaNeural` for a brighter read. An override whose locale does not
+ * match the narration language (an `en-US` voice for an Indonesian script) is skipped.
  */
 function edgeVoice(settings: VoiceOverSettings, variant: VoiceOverVariant): string {
   const perLanguage = (settings.language === 'en' ? process.env.EDGE_TTS_VOICE_EN : process.env.EDGE_TTS_VOICE_ID)?.trim();
-  if (perLanguage) return perLanguage;
   const shared = process.env.EDGE_TTS_VOICE?.trim() || process.env.TTS_VOICE?.trim();
-  if (shared) return shared;
-  const energetic = settings.style === 'energik' || variant === 'opsi-2';
-  return EDGE_VOICES[settings.language][energetic ? 'energetic' : 'warm'];
+  const configured = [perLanguage, shared].find((voice) => voice && voiceFitsLanguage(voice, settings.language));
+  if (configured) return configured;
+  return defaultVoice('edge', settings, variant);
 }
 
 function voiceFor(provider: VoiceOverProvider, settings: VoiceOverSettings, variant: VoiceOverVariant): string {
   const override = process.env.TTS_VOICE?.trim();
+  const usable = override && voiceFitsLanguage(override, settings.language) ? override : undefined;
   if (provider === 'edge') return edgeVoice(settings, variant);
   if (provider === 'gemini') {
     const configured = process.env.GEMINI_TTS_VOICE?.trim();
-    if (configured) return configured;
-    if (override) return override;
-    const energetic = settings.style === 'energik' || variant === 'opsi-2';
-    return energetic ? GEMINI_VOICES.energetic : GEMINI_VOICES.warm;
+    if (configured && voiceFitsLanguage(configured, settings.language)) return configured;
+    return usable || defaultVoice(provider, settings, variant);
   }
-  if (override) return override;
-  const energetic = settings.style === 'energik' || variant === 'opsi-2';
-  if (provider === 'openai') return process.env.OPENAI_TTS_VOICE?.trim() || (energetic ? 'onyx' : 'nova');
-  if (provider === 'elevenlabs') return process.env.ELEVENLABS_VOICE_ID?.trim() || '21m00Tcm4TlvDq8ikWAM';
-  if (provider === 'local') return process.env.TTS_VOICE?.trim() || settings.style;
+  if (provider === 'openai') return process.env.OPENAI_TTS_VOICE?.trim() || defaultVoice(provider, settings, variant);
+  if (provider === 'elevenlabs') return process.env.ELEVENLABS_VOICE_ID?.trim() || defaultVoice(provider, settings, variant);
+  if (provider === 'local') return usable || settings.style;
   return settings.style;
+}
+
+/**
+ * Language lock for the spoken audio: an Indonesian script is never read by an `en-US` voice, even
+ * when `TTS_VOICE` / `EDGE_TTS_VOICE` was configured for English videos.
+ */
+function voicedFor(
+  provider: VoiceOverProvider,
+  settings: VoiceOverSettings,
+  variant: VoiceOverVariant,
+  warnings: string[],
+): string {
+  const voice = voiceFor(provider, settings, variant);
+  if (voiceFitsLanguage(voice, settings.language)) return voice;
+  const fallback = defaultVoice(provider, settings, variant);
+  warnings.push(`Voice ${voice} tidak cocok dengan naskah ${settings.language.toUpperCase()}; memakai ${fallback}.`);
+  return fallback;
 }
 
 function rateFor(settings: VoiceOverSettings, variant: VoiceOverVariant): number {
@@ -866,10 +951,22 @@ async function edgeTts(text: string, voice: string, rate: number): Promise<Audio
   const percent = Math.round(Math.abs(rate - 1) * 100);
   const rateFlag = `--rate=${rate >= 1 ? '+' : '-'}${percent}%`;
   try {
-    await runProcess(bin, ['--voice', voice, '--text', text, '--write-media', temporary, rateFlag], 90_000);
-    const buffer = await fs.readFile(temporary);
-    if (buffer.length < 100) throw new Error('edge-tts menghasilkan file audio kosong');
-    return { buffer, ext: 'mp3' };
+    // The public Edge endpoint sometimes drops a single request on a long read (no audio, 403):
+    // retry once before the caller degrades to the placeholder.
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await runProcess(bin, ['--voice', voice, '--text', text, '--write-media', temporary, rateFlag], 90_000);
+        const buffer = await fs.readFile(temporary);
+        if (buffer.length < 100) throw new Error('edge-tts menghasilkan file audio kosong');
+        return { buffer, ext: 'mp3' };
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        await fs.rm(temporary, { force: true }).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+    throw lastError ?? new Error('edge-tts gagal');
   } finally {
     await fs.rm(temporary, { force: true }).catch(() => {});
   }
@@ -972,13 +1069,16 @@ async function audioToMp3(input: Buffer, inputExt: string, rate: number): Promis
 
 /** Style/pace instruction wrapped around the narration (Gemini TTS has no rate parameter). */
 function geminiSpeechPrompt(text: string, settings: VoiceOverSettings): string {
-  const language = settings.language === 'id' ? 'Indonesian' : 'English';
   const delivery = settings.style === 'energik'
     ? 'with high energy, a punchy and fast pace'
     : settings.style === 'formal'
       ? 'clearly, calmly and formally'
       : 'warmly and conversationally';
-  return `Read this ${language} script aloud exactly as written, ${delivery}. Do not add, skip or explain anything.\n\n${text}`;
+  // Multilingual voices can drift into English on their own: the language is stated before the script.
+  const languageLock = settings.language === 'id'
+    ? 'The script below is already written in Bahasa Indonesia. Speak it as a native Indonesian voice-over artist (id-ID pronunciation), and never translate, paraphrase or switch to English. Keep brand names and technical terms exactly as written.'
+    : 'The script below is already written in English. Speak it as a native English voice-over artist and never translate or paraphrase it.';
+  return `You are a voice-over artist. ${languageLock} Read the script aloud exactly as written, ${delivery}. Do not add, skip or explain anything.\n\n${text}`;
 }
 
 /**
@@ -1048,11 +1148,14 @@ async function geminiTts(text: string, voice: string, settings: VoiceOverSetting
 async function openAiTts(text: string, voice: string, settings: VoiceOverSettings): Promise<AudioResult> {
   const key = process.env.OPENAI_API_KEY;
   if (!key) throw new Error('OPENAI_API_KEY belum diset');
+  const languageInstruction = settings.language === 'id'
+    ? 'Speak in natural Bahasa Indonesia (id-ID) with an Indonesian accent; never translate the script.'
+    : 'Speak in natural English; never translate the script.';
   const instructions = settings.style === 'energik'
-    ? 'Speak with high energy and a fast, punchy pace.'
+    ? `${languageInstruction} Speak with high energy and a fast, punchy pace.`
     : settings.style === 'formal'
-      ? 'Speak clearly, calmly and formally.'
-      : 'Speak warmly and conversationally.';
+      ? `${languageInstruction} Speak clearly, calmly and formally.`
+      : `${languageInstruction} Speak warmly and conversationally.`;
   const model = process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts';
   const response = await fetch('https://api.openai.com/v1/audio/speech', {
     method: 'POST',
@@ -1107,7 +1210,14 @@ async function localTts(text: string, voice: string, settings: VoiceOverSettings
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ text, voice, language: settings.language, style: settings.style }),
+    // BCP-47 locale so a local TTS server picks the Indonesian voice instead of an English fallback.
+    body: JSON.stringify({
+      text,
+      voice,
+      language: settings.language === 'id' ? 'id-ID' : 'en-US',
+      language_code: settings.language,
+      style: settings.style,
+    }),
     signal: AbortSignal.timeout(45_000),
   });
   if (!response.ok) {
@@ -1279,7 +1389,7 @@ export async function synthesizeVoiceOver(
   const attempts: VoiceOverProvider[] = provider === 'gemini' ? ['gemini', 'edge'] : [provider];
   let audio: AudioResult | null = null;
   let usedProvider: VoiceOverProvider = provider;
-  let voice = voiceFor(provider, settings, variant);
+  let voice = voicedFor(provider, settings, variant, warnings);
 
   for (const candidate of attempts) {
     if (candidate === 'placeholder') break;
@@ -1287,7 +1397,7 @@ export async function synthesizeVoiceOver(
       if (attempts.length > 1) warnings.push('Fallback edge-tts tidak tersedia (install edge-tts atau set EDGE_TTS_BIN).');
       continue;
     }
-    const candidateVoice = voiceFor(candidate, settings, variant);
+    const candidateVoice = voicedFor(candidate, settings, variant, warnings);
     try {
       const result = await synthesizeWith(candidate, candidateVoice);
       audio = result;

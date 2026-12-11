@@ -9,6 +9,7 @@ import {
   attachVoiceOverToTimeline,
   captionClipsForScript,
   planVoiceOverScript,
+  resolveVoiceOverLanguage,
   scriptBeats,
   synthesizeVoiceOver,
   voiceOverAudioClip,
@@ -442,6 +443,11 @@ function agentPrompt(label: string, brief: string, context: { footage: string[];
     ? `Available project footage (the ONLY media files that exist; never invent or guess a .mp4/.png path — copy one of these exact values when you need footage): ${context.footage.join(', ')}.`
     : 'This project has no footage files. Build the option from motion-graphics and cartoon tracks only: do NOT add video clips, do NOT invent .mp4/.png paths, and keep every overlay inside the target duration.';
   const durationRule = `Target duration: about ${context.targetSeconds}s. If the brief names its own duration, follow the brief exactly.`;
+  // The agent writes overlays/captions itself: keep that copy in the narration's language instead of
+  // letting an English prompt produce English text over an Indonesian voice over.
+  const languageRule = context.voiceover?.language === 'id'
+    ? 'Language: every on-screen word (motion graphics, cartoon speech, captions) must be natural Bahasa Indonesia, matching the voice-over script. Never English copy, except brand names or terms the brief itself uses.'
+    : 'Language: keep every on-screen word in the same language as the voice-over script.';
   return [
     label === 'Opsi 1'
       ? 'Create Option 1 (Opsi 1): a clean, polished vertical edit. Remove silences longer than 0.6s, keep one continuous main video track, generate hormozi captions from the transcript, and preserve story clarity.'
@@ -451,6 +457,7 @@ function agentPrompt(label: string, brief: string, context: { footage: string[];
     'Start with get_project_context, then build this option entirely with the MCP editing tools. Do not read or list repository source (remotion/, lib/, app/, components/) — file tools are disabled for this run. There is no tool-call budget: keep going until every layer described above exists, and retry a failing call at most once with corrected arguments.',
     footageRule,
     durationRule,
+    languageRule,
     ...(context.style ? [styleDirection(context.style)] : []),
     ...(context.voiceover
       ? [`Voice-over narration is already generated at ${context.voiceover.src} (${context.voiceover.durationSec.toFixed(1)}s, ${context.voiceover.language}/${context.voiceover.style}). Keep that audio clip in place and time overlays/cartoons to these spoken beats: "${context.voiceover.script}"`]
@@ -558,8 +565,22 @@ export async function generateOptions(
     const optionStartedAt = Date.now();
     let voiceover: VoiceOverAsset | undefined;
     if (input.voiceover?.enabled) {
+      // The brief decides the spoken language: an Indonesian brief is always read in Bahasa Indonesia
+      // (id-ID), even when a stale client still sends `language: 'en'`.
+      const language = resolveVoiceOverLanguage(brief, input.voiceover.language, input.voiceover.script);
       // A calm preset slows the TTS read and shortens the sentences instead of raising the pitch.
-      const settings: VoiceOverSettings = preset ? { ...input.voiceover, pace: preset.narration.pace } : input.voiceover;
+      const settings: VoiceOverSettings = {
+        ...input.voiceover,
+        language,
+        ...(preset ? { pace: preset.narration.pace } : {}),
+      };
+      if (language !== input.voiceover.language) {
+        log(
+          'voiceover',
+          config.label,
+          `${config.label} · Bahasa Voice Over dikunci ke ${language === 'id' ? 'Indonesia (id-ID)' : 'Inggris (en-US)'} mengikuti brief; toggle ${input.voiceover.language.toUpperCase()} diabaikan.`,
+        );
+      }
       const budgetSeconds = voiceOverBudgetSeconds(base, brief, preset?.targetSeconds);
       const script = planVoiceOverScript(brief, settings, config.id, budgetSeconds, base.name);
       log(

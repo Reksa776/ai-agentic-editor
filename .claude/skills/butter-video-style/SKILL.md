@@ -112,9 +112,13 @@ options, the agent prompt and the voice-over budget.
 3. Sync: `generateOptions` measures the real audio (gemini → edge-tts → placeholder) and, for an
    auto script that lands >12% off the target, re-plans once at the measured speed and keeps the closer
    take.
-4. Never let a short read shrink the video: `buildLocalOption` holds the closing card towards the
+4. Language follows the **brief**: `resolveVoiceOverLanguage` locks an Indonesian brief to `id-ID`
+   (and an Indonesian typed script), whatever the UI toggle says; an `en-US` voice override is skipped
+   for an Indonesian script, and the AI Director is told to write overlay/caption copy in the same
+   language. Never ship an English read over Indonesian on-screen text.
+5. Never let a short read shrink the video: `buildLocalOption` holds the closing card towards the
    target (max 15%/6 s past the audio, never past real footage).
-5. Captions are timed to the **real audio duration**, not to the padded scene; the CTA card starts
+6. Captions are timed to the **real audio duration**, not to the padded scene; the CTA card starts
    ~2.6 s before the read ends (`voiceEndFrame`), so it appears while the CTA is spoken.
 
 ### Layout budget (1080x1920)
