@@ -78,10 +78,12 @@ function seedOf(value: string): number {
 }
 
 /** Entrance choreography. Picked per clip so consecutive overlays never move identically. */
-export type EntranceStyle = 'rise' | 'slide-left' | 'slide-right' | 'pop' | 'drop' | 'wipe';
+export type EntranceStyle = 'rise' | 'slide-left' | 'slide-right' | 'pop' | 'drop' | 'wipe' | 'gentle';
 const ENTRANCES: EntranceStyle[] = ['rise', 'pop', 'slide-left', 'slide-right', 'drop', 'wipe'];
 
 function entranceFor(clip: OverlayMotion): EntranceStyle {
+  // A slow long take reveals its layers softly instead of landing them on a cut.
+  if (clip.entrance === 'gentle') return 'gentle';
   // Full-width bars read best rising into place; a horizontal wipe would hide their fill animation.
   if (clip.preset === 'progress') return 'rise';
   const seed = seedOf(`${clip.preset || ''}:${Math.round(clip.x)}:${Math.round(clip.y)}:${clip.durationInFrames}`);
@@ -126,8 +128,11 @@ export function useOverlayMotion(clip: OverlayMotion): OverlayMotionState {
   const { fps, width, height } = useVideoConfig();
   const speed = clip.speed ?? 1;
   const t = frame * speed;
-  // Short, snappy entrances: vertical edits land a layer within ~0.4s of its beat, not 0.55s.
-  const enterDuration = Math.min(Math.round(fps * 0.42), Math.max(5, Math.floor(clip.durationInFrames * 0.3)));
+  // Short, snappy entrances: vertical edits land a layer within ~0.4s of its beat, not 0.55s. A
+  // `gentle` layer instead takes most of a second so the reveal reads as a smooth fade/rise.
+  const enterDuration = clip.entrance === 'gentle'
+    ? Math.min(Math.round(fps * 0.9), Math.max(8, Math.floor(clip.durationInFrames * 0.35)))
+    : Math.min(Math.round(fps * 0.42), Math.max(5, Math.floor(clip.durationInFrames * 0.3)));
   const entrance = spring({
     frame: t,
     fps,
@@ -176,6 +181,10 @@ export function useOverlayMotion(clip: OverlayMotion): OverlayMotionState {
       break;
     case 'wipe':
       reveal = clamp(entrance, 0, 1);
+      break;
+    case 'gentle':
+      offsetY = rise * height * 0.02;
+      scaleKick = 0.97 + 0.03 * enter;
       break;
     default:
       offsetY = rise * height * 0.075;

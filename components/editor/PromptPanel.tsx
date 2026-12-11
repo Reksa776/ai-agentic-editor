@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import type { AgentStatus, ChatMessage, Skill, VoiceOverSettings } from './types';
+import { STYLE_PRESET_CATALOG, type StylePreset } from '@/lib/style-presets';
 import AgentStatusBanner from './AgentStatusBanner';
 
 type Props = {
@@ -16,6 +17,8 @@ type Props = {
   useAgent: boolean;
   voiceover: VoiceOverSettings;
   onVoiceoverChange: (settings: VoiceOverSettings) => void;
+  stylePreset: StylePreset;
+  onStylePresetChange: (preset: StylePreset) => void;
   onToggleSkill: (id: string) => void;
   onCreateSkill: (input: { name: string; description: string; rule: string }) => Promise<void>;
   onUpdateSkill: (input: { id: string; name: string; description: string; rule: string }) => Promise<void>;
@@ -26,8 +29,9 @@ type Props = {
 
 export default function PromptPanel({
   messages, projectName, skills, activeSkillIds, generating, generationStatus, agentStatus, agentReason, agentLogs, useAgent,
-  voiceover, onVoiceoverChange, onToggleSkill, onCreateSkill, onUpdateSkill, onDeleteSkill, onSend, onUseAgentChange,
+  voiceover, onVoiceoverChange, stylePreset, onStylePresetChange, onToggleSkill, onCreateSkill, onUpdateSkill, onDeleteSkill, onSend, onUseAgentChange,
 }: Props) {
+  const activePreset = STYLE_PRESET_CATALOG.find((preset) => preset.value === stylePreset);
   const [draft, setDraft] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -135,6 +139,25 @@ export default function PromptPanel({
             <input type="checkbox" checked={useAgent} onChange={(event) => onUseAgentChange(event.target.checked)} className="accent-violet-500" />
             Gunakan AI Director (Claude CLI + MCP). Jika tidak tersedia, editor memakai fallback lokal deterministik.
           </label>
+          <div className="mt-3 rounded-lg border border-sky-900/60 bg-sky-950/20 p-3">
+            <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.2em] text-sky-300">Preset gaya</p>
+                <p className="muted text-[11px]">Preset mengatur tempo, motion, kartun, dan pace narasi. Auto mengikuti brief/skill/referensi.</p>
+              </div>
+            </div>
+            <select
+              value={stylePreset}
+              onChange={(event) => onStylePresetChange(event.target.value as StylePreset)}
+              disabled={generating}
+              className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs disabled:opacity-50"
+            >
+              {STYLE_PRESET_CATALOG.map((preset) => (
+                <option key={preset.value} value={preset.value}>{preset.label}</option>
+              ))}
+            </select>
+            {activePreset && <p className="mt-1 text-[10px] leading-relaxed text-slate-500">{activePreset.description}</p>}
+          </div>
           <div className="mt-3 rounded-lg border border-fuchsia-900/60 bg-fuchsia-950/20 p-3">
             <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
               <div>

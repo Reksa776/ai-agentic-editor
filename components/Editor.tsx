@@ -11,6 +11,7 @@ import TimelinePanel from './editor/TimelinePanel';
 import type {
   AgentAvailability, AgentStatus, ChatMessage, ClipSelection, EditOption, OptionsState, ProjectSummary, ReferenceNotes, Skill, SourceFile, VideoStyleAnalysis, VoiceOverSettings,
 } from './editor/types';
+import type { StylePreset } from '@/lib/style-presets';
 
 const emptyTimeline = (id: string): Timeline => ({
   projectId: id,
@@ -71,6 +72,7 @@ export default function Editor({ user }: { user: { email: string; name?: string 
   const [messages, setMessages] = useState<ChatMessage[]>([message('assistant', 'Footage opsional: upload lalu proses ke timeline, atau langsung kirim instruksi untuk video animasi kartun tanpa klip. Saya akan menyiapkan Opsi 1 dan Opsi 2 lengkap dengan motion graphic, animasi kartun, dan voice over.')]);
   const [useAgent, setUseAgent] = useState(true);
   const [voiceover, setVoiceover] = useState<VoiceOverSettings>({ enabled: true, language: 'id', style: 'hangat', script: '' });
+  const [stylePreset, setStylePreset] = useState<StylePreset>('auto');
   const [status, setStatus] = useState('Memuat…');
   const [ingestStatus, setIngestStatus] = useState('');
   const [generationStatus, setGenerationStatus] = useState('');
@@ -441,7 +443,7 @@ export default function Editor({ user }: { user: { email: string; name?: string 
       // `prompt` carries only the user's brief: skills, reference notes and overlay/MCP guidance are resolved server-side.
       const data = await api<OptionsState & { ok: boolean }>(`/api/projects/${projectId}/options`, {
         method: 'POST',
-        body: JSON.stringify({ prompt: text, skillIds: activeSkillIds, useAgent, voiceover }),
+        body: JSON.stringify({ prompt: text, skillIds: activeSkillIds, useAgent, voiceover, stylePreset }),
       });
       setOptionsState({ options: withTimelines(data.options, projectId), activeOptionId: data.activeOptionId || null, generatedAt: data.generatedAt || null });
       if (data.agentStatus) setAgentStatus(data.agentStatus);
@@ -701,6 +703,8 @@ export default function Editor({ user }: { user: { email: string; name?: string 
               useAgent={useAgent}
               voiceover={voiceover}
               onVoiceoverChange={setVoiceover}
+              stylePreset={stylePreset}
+              onStylePresetChange={setStylePreset}
               onToggleSkill={(id) => setActiveSkillIds((current) => (current.includes(id) ? current.filter((skillId) => skillId !== id) : [...current, id]))}
               onCreateSkill={createSkill}
               onUpdateSkill={updateSkill}

@@ -7,6 +7,7 @@ import {
   type Timeline, type Transcript,
 } from '../types/timeline';
 import type { Skill } from './skills';
+import { SLOW_EXPLAINER } from './style-presets';
 
 export type OverlayPresetInfo<T extends string> = { value: T; label: string; description: string };
 
@@ -186,6 +187,8 @@ export type LocalOverlayInput = {
   referenceNote?: string;
   durationFrames: number;
   variant: 'opsi-1' | 'opsi-2';
+  /** `slow` = long-take explainer style: one held title card, then one highlight per main point. */
+  pacing?: 'standard' | 'slow';
   /**
    * Set for footage-free options: the target scene length that one animation layer must span, so the
    * empty video track still yields a composition with a real duration.
@@ -217,6 +220,8 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
   const bold = /\bbold|hormozi|kuning|yellow|viral|promo\b/.test(context);
   const suppressed = /\btanpa motion|no motion graphics?|tanpa overlay|plain video|clean tanpa teks\b/.test(context);
   const wantsCartoon = /\bcartoon|kartun|animasi|animat|komik|comic|karakter|character|maskot|mascot|speech bubble\b/.test(context);
+  const slow = input.pacing === 'slow';
+  const noCartoon = /\btanpa kartun|no cartoon|without cartoon\b/.test(context);
 
   const seed = seedFrom(`${input.prompt}|${input.timeline.name}|${input.variant}`);
   const palette = bold ? ['#fde047', '#fb923c', '#f9a8d4'] : energetic ? ['#22d3ee', '#a3e635', '#f472b6'] : ['#c4b5fd', '#a3e635', '#f0abfc'];
@@ -231,7 +236,83 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
   const emphasis = cleanLine(narration?.emphasis || emphasisText(input.transcript, hook), 40);
   const projectLabel = cleanLine(input.timeline.name.replace(/[-_]+/g, ' '), 30);
 
-  if (!suppressed && durationFrames >= 4) {
+  if (!suppressed && durationFrames >= 4 && slow) {
+    // Slow long take: a held title card, one highlight per main point (~5 beats/minute), then a soft
+    // closing CTA. No wipe/zoom breaks and no badge every 2 seconds, because the take is the edit.
+    const slowSpec = SLOW_EXPLAINER;
+    const titleFrames = Math.min(
+      durationFrames - 1,
+      Math.round(fps * Math.min(slowSpec.titleSeconds, Math.max(2.5, seconds * 0.24))),
+    );
+    const slowPoints = (narration?.points || []).map((point) => cleanLine(point, 30)).filter(Boolean).slice(0, 3);
+    const beats = slowPoints.length ? slowPoints : [emphasis, calloutText].filter(Boolean);
+    const slowAccent = slowSpec.palette[0];
+
+    // 1. Clean title card: a slow fade/rise with the underline sweep, held while the read starts.
+    motionGraphics.push(motion('title', { start: 0, duration: titleFrames }, {
+      text: hook,
+      subtext: projectLabel,
+      accent: slowAccent,
+      x: 50,
+      y: 22,
+      scale: 1,
+      rotation: 0,
+      easing: 'easeInOut',
+      entrance: 'gentle',
+      keyframes: [
+        { frame: 0, scale: 0.97, opacity: 0 },
+        { frame: Math.max(4, Math.round(fps * 0.85)), scale: 1, opacity: 1 },
+      ],
+    }));
+
+    // 2. One continuous progress line for the whole scene: a held beat, not a new card.
+    motionGraphics.push(motion('progress', { start: 0, duration: durationFrames }, {
+      text: 'PROGRESS',
+      accent: slowAccent,
+      x: 50,
+      y: PROGRESS_LANE,
+      scale: 0.86,
+      entrance: 'gentle',
+    }));
+
+    // 3. Main points, one per long-take beat, each held long enough to actually be read.
+    const beatGap = Math.round(fps * Math.max(slowSpec.overlayCadenceSeconds, slowSpec.minHoldSeconds));
+    for (let index = 0; index < Math.min(3, beats.length); index += 1) {
+      const start = titleFrames + index * beatGap;
+      const room = durationFrames - start;
+      if (room < Math.round(fps * 2.5)) break;
+      motionGraphics.push(motion('highlight', { start, duration: Math.min(Math.round(fps * 6.4), room) }, {
+        text: beats[index],
+        subtext: `POIN ${index + 1}`,
+        accent: index % 2 === 1 ? secondAccent : slowAccent,
+        x: 46,
+        y: EMPHASIS_LANES[index % EMPHASIS_LANES.length],
+        scale: 0.96,
+        rotation: 0,
+        easing: 'easeInOut',
+        entrance: 'gentle',
+      }));
+    }
+
+    // 4. Soft CTA on the last beat, never a shouted badge.
+    const ctaStart = Math.min(
+      durationFrames - 1,
+      Math.max(titleFrames + Math.round(fps), durationFrames - Math.round(fps * 7)),
+    );
+    if (durationFrames - ctaStart >= Math.round(fps * 2.5)) {
+      motionGraphics.push(motion('callout', { start: ctaStart, duration: Math.min(Math.round(fps * 4.6), durationFrames - ctaStart) }, {
+        text: cleanLine(narration?.callout || beats[0] || hook, 28),
+        subtext: 'SIMPAN UNTUK NANTI',
+        accent: slowAccent,
+        direction: 'right',
+        x: 50,
+        y: 34,
+        scale: 0.9,
+        rotation: 0,
+        entrance: 'gentle',
+      }));
+    }
+  } else if (!suppressed && durationFrames >= 4) {
     // 1. Headline/hook, with a keyframed pop so the opening never just fades in.
     const titleTiming = place(durationFrames, fps, 0, Math.min(2.8, Math.max(1.2, seconds * 0.9)));
     motionGraphics.push(motion(energetic ? 'hook' : 'title', titleTiming, {
@@ -330,7 +411,7 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
     }
   }
 
-  if (wantsCartoon && seconds >= 2.5) {
+  if (!slow && wantsCartoon && seconds >= 2.5) {
     const character = energetic
       ? pick<CartoonCharacter>(['zap', 'luna'], seed)
       : pick<CartoonCharacter>(['milo', 'luna'], seed, 1);
@@ -395,6 +476,63 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
         rotation: pick([-6, 6], seed, 1),
       }));
     }
+  }
+
+  if (slow && !noCartoon && seconds >= 6) {
+    // The character owns the right side of the frame for the whole explanation, with a short speech
+    // bubble instead of a caption-sized bubble, and the only comic burst lands on the punchline.
+    const slowSpec = SLOW_EXPLAINER;
+    const character = pick<CartoonCharacter>(['milo', 'luna'], seed, 1);
+    const pose = pick<CartoonPose>(slowSpec.cartoon.poses, seed, 2);
+    const cartoonPalette = pick<CartoonPalette>(['candy', 'sunset'], seed, 3);
+    const speech = cleanLine(narration?.hook || hook, slowSpec.cartoon.speechMaxWords * 5);
+    const characterStart = Math.min(Math.round(fps * 1.2), Math.max(0, durationFrames - Math.round(fps * 4)));
+    const characterDuration = Math.min(
+      Math.round(fps * 12),
+      Math.max(1, durationFrames - characterStart - Math.round(fps * 4.5)),
+    );
+    if (characterDuration >= Math.round(fps * 3)) {
+      cartoons.push(cartoon('character', { start: characterStart, duration: characterDuration }, {
+        character,
+        pose,
+        expression: 'happy',
+        effect: slowSpec.cartoon.effect,
+        palette: cartoonPalette,
+        text: speech,
+        speechStartFrame: Math.round(fps * 0.8),
+        speechEndFrame: Math.max(Math.round(fps * 0.8) + 1, characterDuration - Math.round(fps * 1.2)),
+        x: slowSpec.cartoon.x,
+        y: slowSpec.cartoon.y,
+        scale: slowSpec.cartoon.scale,
+        rotation: 0,
+        easing: 'easeInOut',
+        entrance: 'gentle',
+      }));
+    }
+
+    // Punchline: the single loud comic beat of the edit, on the character side near the end.
+    const punchDuration = Math.min(Math.round(fps * 3.6), durationFrames);
+    const punchStart = Math.max(0, durationFrames - punchDuration);
+    cartoons.push(cartoon('popup', { start: punchStart, duration: punchDuration }, {
+      text: cleanLine(narration?.emphasis || hook, 22),
+      subtext: cleanLine(narration?.callout || 'CATAT INI', 22),
+      effect: slowSpec.cartoon.punchlineEffect,
+      palette: 'comic',
+      x: 32,
+      y: 34,
+      scale: 0.78,
+      rotation: 2,
+      entrance: 'gentle',
+    }));
+    cartoons.push(cartoon('effect', { start: punchStart, duration: punchDuration }, {
+      effect: 'comic-lines',
+      palette: 'candy',
+      x: slowSpec.cartoon.x,
+      y: slowSpec.cartoon.y - 2,
+      scale: 1.05,
+      rotation: 0,
+      opacity: 0.9,
+    }));
   }
 
   // A footage-free timeline has no video track to define its length: without a layer that reaches the

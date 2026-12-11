@@ -4,6 +4,7 @@ import { readReference } from '@/lib/reference';
 import { readSkills } from '@/lib/skills';
 import { generateOptions, readOptions, updateOptionTimeline, BriefValidationError, MAX_BRIEF_CHARS, validateBrief } from '@/lib/options';
 import { normalizeVoiceOverSettings } from '@/lib/voiceover';
+import { normalizeStylePreset } from '@/lib/style-presets';
 import { publish } from '@/lib/events';
 
 export const runtime = 'nodejs';
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   } catch {
     return Response.json({ error: 'Invalid project id.' }, { status: 400 });
   }
-  let body: { prompt?: unknown; skillIds?: unknown; useAgent?: unknown; voiceover?: unknown };
+  let body: { prompt?: unknown; skillIds?: unknown; useAgent?: unknown; voiceover?: unknown; stylePreset?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -47,6 +48,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // Voice Over is enabled by default; the UI toggle and API payload share one normalizer.
   const voiceover = normalizeVoiceOverSettings(body.voiceover);
+  // Unknown presets fall back to `auto`, so an older client keeps working.
+  const stylePreset = normalizeStylePreset(body.stylePreset);
 
   const allSkills = await readSkills();
   // An explicit empty array means "no skills"; omitting skillIds applies every stored skill.
@@ -67,6 +70,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       skills,
       referenceNote,
       useAgent: body.useAgent !== false,
+      stylePreset,
       voiceover,
       onLog: (entry) => publish(id, 'agent-log', entry),
       onStatus: (status, reason) => publish(id, 'agent-status', { status, reason }),

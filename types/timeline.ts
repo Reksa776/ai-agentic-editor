@@ -6,6 +6,8 @@ export interface CaptionClip { id: string; text: string; startFrame: number; dur
 export interface AudioClip { id: string; src: string; startFrame: number; durationInFrames: number; volume: number; kind?: 'music'|'sfx'|'voiceover'; }
 
 export type EasingName = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'spring';
+/** `gentle` swaps the snappy cut entrance for a slow fade/rise (slow long-take style). */
+export type OverlayEntrance = 'auto' | 'gentle';
 
 export interface OverlayKeyframe {
   /** Offset in frames from the clip start. */
@@ -33,6 +35,8 @@ export interface OverlayTransform {
   keyframes?: OverlayKeyframe[];
   /** Animation pacing multiplier (1 = normal). */
   speed?: number;
+  /** Entrance choreography override; `gentle` is a slow clean reveal without a spin. */
+  entrance?: OverlayEntrance;
 }
 
 export const MOTION_GRAPHIC_PRESETS = ['title', 'hook', 'callout', 'kinetic', 'progress', 'highlight', 'steps', 'wipe', 'zoom'] as const;
@@ -153,6 +157,7 @@ function normalizeTransform(raw: Record<string, unknown>): OverlayTransform {
     easing: oneOf(['linear', 'easeIn', 'easeOut', 'easeInOut', 'spring'] as const, raw.easing, 'easeOut'),
     ...(keyframes ? { keyframes } : {}),
     speed: clamp(finite(raw.speed, 1), 0.1, 5),
+    ...(raw.entrance === 'gentle' ? { entrance: 'gentle' as const } : {}),
   };
 }
 

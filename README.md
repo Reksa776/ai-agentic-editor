@@ -23,7 +23,7 @@ Credentials come from `AUTH_EMAIL` + `AUTH_PASSWORD` (single user) or `AUTH_USER
 1. **Header & session bar** — project selector/create, active user badge, logout, render status/download, CapCut export.
 2. **Referensi (Upload File)** — upload a reference video; `ffprobe` metadata and best-effort scene detection produce hook style, cut pacing and caption style notes (`reference.json`). The **Video → Skill (AI)** card analyses pacing, motion graphics, cartoon style, narration tone and layout, then saves the result as a reusable skill and activates it for the next generation.
 3. **Upload Mentahan Video** — file upload, URL import, folder upload (`webkitdirectory`), or server directory import (`showDirectoryPicker()` with a manual path fallback). Detected clips are listed from the project directory so one can be processed.
-4. **Prompting / Add Skill** — chat instructions, reusable skills (`<PROJECTS_ROOT>/skills.json`) with toggles and an Add Skill modal, then generation of two distinct outputs.
+4. **Prompting / Add Skill** — chat instructions, a **Preset gaya** selector (`Auto` or `Slow explainer · long take`), reusable skills (`<PROJECTS_ROOT>/skills.json`) with toggles and an Add Skill modal, then generation of two distinct outputs.
 5. **Video Jadi Ada 2** — Opsi 1 and Opsi 2 side by side with Remotion previews, duration, edit summary, select-to-timeline, and per-option MP4 render/download.
 6. **Timeline Editing** — video, B-roll, caption, audio, **motion graphic** and **cartoon animation** tracks; select, drag timing, trim, speed/scale/position/rotation/opacity, split, delete, add clips or overlays, caption editing and overlay preset/pose/expression editing. Saving revises the active option (`options.json`).
 
@@ -36,9 +36,24 @@ Generation uses the local Claude Code + MCP agent when available (an option runs
 - `tracks.motionGraphics: MotionGraphicClip[]` — animated titles/hooks, callout badges, kinetic text, progress/highlight bars and wipe/zoom transitions. Shared transform fields are `x`/`y` (percent of frame), `scale`, `rotation`, `opacity`, `easing`, optional `keyframes` and `speed`, plus `preset`, `text`, `subtext`, `accent`, `textColor`, `align`, `direction`, `progress` and an optional custom `src`.
 - `tracks.cartoons: CartoonClip[]` — layered cartoon characters, props, comic effects and popups with pose, expression, palette, speech timing, optional `src` and optional `sprite` metadata. They share the same transform/keyframe fields.
 
+A style preset can ask for the slower "gentle" entrance (`entrance: 'gentle'`): a ~0.9s fade/rise with a tiny scale settle and no spin, used by the long-take preset below instead of the snappy cut entrance.
+
 Older projects without these tracks are normalized on read and write (`normalizeTimeline()` in `types/timeline.ts`), so `tes-01`, `raw.mp4`, captions, B-roll and audio projects keep working unchanged. The Remotion renderer (`remotion/motion/`, wired through `remotion/TimelineComposition.tsx`) drives the editor preview and MP4 renders with `useCurrentFrame()`, `interpolate()` and `spring()`; all motion is deterministic and there are no CSS transitions. Every overlay picks one of six seeded entrances (rise, pop, slide from either side, drop, horizontal wipe) with a mirrored exit and a slow ambient drift, so consecutive clips never move the same way; characters blink, squash on landing and use varied poses, captions pop word-by-word, and footage-free scenes get an animated gradient backdrop plus a vignette. Text layers stay above the bottom caption band (`y` ≈ 5–10 for the top progress bar, 16–34 for headlines, 56–70 for emphasis).
 
 Built-in skills **Motion Graphics Director** and **Cartoon Animation Director** are always listed in Prompting / Add Skill and can be toggled per generation. Custom **Add Skill** still works; built-in skills cannot be deleted.
+
+## Style presets (slow long take)
+
+`lib/style-presets.ts` holds the style presets. The **Preset gaya** selector in Prompting sends `stylePreset` with the generation (`auto` is the default and keeps pacing inferred from the brief, skills and reference notes; unknown values fall back to `auto`).
+
+`slow-explainer` reproduces a calm reference edit such as `Butter_3D_...mp4` (vertical 1080x1920, ~38.4s):
+
+- **Tempo** — about 5 visual beats per minute (`cutsPerMinute: 5`), a `minHoldSeconds` of 11 and one highlight every 12s, so each take holds for 10–14 seconds. No wipe/zoom breaks, no punch-in zoom, and silence trimming is relaxed to 2.6s so pauses survive; without Voice Over the target duration defaults to 38.4s.
+- **Motion graphic** — one clean title card that reveals gently and then holds, a full-length top progress line, one `highlight` marker per main point (`POIN 1/2/3` from the narration beats) and a soft closing CTA. All layers use `entrance: 'gentle'` and stay inside the vertical safe zone (y 14–72).
+- **Cartoon** — one expressive character on the upper right (`x ≈ 79`, `y ≈ 42`, `scale ≈ 0.58`, clear of the y 58–68 highlight lane) with a wave/point pose, a short speech bubble, and a single comic burst (`popup` + `comic-lines`) on the punchline near the end. Suppressed by a "tanpa kartun" brief.
+- **Narration** — the preset sets `pace: 'calm'` on the voice-over: TTS rate 0.94 (instead of the default/energetic 1.0–1.12), clauses capped at ~14 words with a pause between points, and a soft CTA. Gemini TTS is still preferred when `GEMINI_API_KEY` is set, with automatic `edge-tts` fallback.
+
+The same direction is injected into the AI Director prompt as a `Style preset` block, so the Claude Code/MCP path and the deterministic local fallback produce the same tempo.
 
 MCP tools available to Claude Code:
 
@@ -56,7 +71,7 @@ Google AI Studio (Gemini API) speech generation sends `responseModalities: ["AUD
 
 The Edge CLI is resolved once per process in this order: `EDGE_TTS_BIN` → `PATH` → `~/.local/bin/edge-tts` (and the pipx venv) → `<app>/.venv/bin/edge-tts`, `venv/bin`, `.venv-tts/bin` → `/opt/edge-tts/bin/edge-tts`. A stale `EDGE_TTS_BIN` falls through to the next location, so a wrong path never silently downgrades generation to placeholder audio. Voice selection defaults to `id-ID-GadisNeural`/`id-ID-ArdiNeural` and `en-US-AriaNeural`/`en-US-GuyNeural` (energetic style and Opsi 2 use the energetic voice); override with `EDGE_TTS_VOICE_ID`, `EDGE_TTS_VOICE_EN`, then `EDGE_TTS_VOICE`, then the shared `TTS_VOICE` — any valid Edge voice works, e.g. `EDGE_TTS_VOICE_EN=en-US-AnaNeural`.
 
-With no provider configured the option still succeeds: a generated WAV placeholder is written with a visible warning, so a missing key never fails generation. `POST /api/projects/:id/options` accepts `voiceover: {enabled, language: 'id'|'en', style: 'hangat'|'energik'|'formal', script?}` and defaults to enabled; the narration is stored as a `kind: 'voiceover'` clip on the audio track and plays in the Player preview and MP4 render. Both option cards show the provider, voice, duration, script and a “track voiceover terpasang” status with an `<audio>` player. Selecting an option and saving a revision keep the same audio clip, and the Timeline panel shows a Voice Over card with its script, status and player.
+With no provider configured the option still succeeds: a generated WAV placeholder is written with a visible warning, so a missing key never fails generation. `POST /api/projects/:id/options` accepts `voiceover: {enabled, language: 'id'|'en', style: 'hangat'|'energik'|'formal', script?, pace?: 'auto'|'calm'}` and `stylePreset: 'auto'|'slow-explainer'`, and defaults to enabled; the narration is stored as a `kind: 'voiceover'` clip on the audio track and plays in the Player preview and MP4 render. Both option cards show the provider, voice, duration, script and a “track voiceover terpasang” status with an `<audio>` player. Selecting an option and saving a revision keep the same audio clip, and the Timeline panel shows a Voice Over card with its script, status and player.
 
 Agent timelines are post-processed by `attachVoiceOverToTimeline`: the generated clip is always appended after any previously generated one, overlays are extended when the narration is longer, and footage-free options are clamped to the real narration length plus a 0.25s tail. An agent cannot drop or overwrite the Voice Over clip, because the clip is attached after the MCP run finishes and `buildLocalOption` filters only old `kind: 'voiceover'` clips before appending the new one.
 
@@ -75,7 +90,7 @@ The analyzer samples up to four frames with ffmpeg. When `OPENAI_API_KEY` is set
 
 ### Try it in the UI
 
-1. In **Prompting**, enable the built-in Motion Graphics/Cartoon skills (or type a brief mentioning titles, callouts, cartoon, comic or animation) and generate two options. Both options should show motion graphics; cartoon clips appear when the brief/skills ask for animation. Reference notes and transcript words are used for hook/emphasis copy.
+1. In **Prompting**, pick **Preset gaya → Slow explainer · long take** and write a brief such as “video motion graphic + animasi kartun + voice over tentang … dalam 38 detik, 2 poin utama dan CTA di akhir”, then generate both options. Both options should show motion graphics; cartoon clips appear when the brief/skills ask for animation. Reference notes and transcript words are used for hook/emphasis copy.
 2. Open an option, then use **+ Motion Graphic** or **+ Cartoon** above the timeline to add an overlay at the playhead. Click its block on the motion/cartoon track to change preset, text, position X/Y, scale, rotation, opacity, easing, speed, colours, character pose/expression/effect/palette or speech timing. Drag the block to move timing, edit Start/Durasi to trim, and press **Simpan & Perbarui Opsi** to save the revision.
 3. For a custom asset, drop a transparent PNG/SVG into `<project>/assets/`, set `src` to `assets/<file>`, and use the sprite fields for sheet animation. The `Player` preview and MP4 render resolve the same project-relative path.
 

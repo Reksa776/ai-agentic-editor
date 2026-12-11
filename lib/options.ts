@@ -4,6 +4,7 @@ import { listSources, readProjectJson, readTimeline, readTranscript, writeProjec
 import { runAgentEdit, formatAgentDuration, DEFAULT_AGENT_TIMEOUT_MS, type AgentStatus } from './agent';
 import { buildLocalOverlays, OVERLAY_AGENT_GUIDE } from './overlays';
 import { skillEffects, type Skill } from './skills';
+import { stylePresetSpec, type StylePreset, type StylePresetSpec } from './style-presets';
 import {
   attachVoiceOverToTimeline,
   captionClipsForScript,
@@ -86,7 +87,7 @@ function boundSeconds(value: number): number {
 }
 
 /** Read an explicit target duration from the brief ("12 detik", "30s", "1 menit"); else 15s. */
-export function targetDurationSeconds(prompt: string): number {
+export function targetDurationSeconds(prompt: string, fallbackSeconds = DEFAULT_FOOTAGE_FREE_SECONDS): number {
   const text = prompt.toLowerCase();
   const minutes = /(\d+(?:[.,]\d+)?)\s*(?:menit|minutes?|mins?)\b/.exec(text);
   if (minutes) {
@@ -98,17 +99,17 @@ export function targetDurationSeconds(prompt: string): number {
     const value = Number(seconds[1].replace(',', '.'));
     if (Number.isFinite(value) && value > 0) return boundSeconds(value);
   }
-  return DEFAULT_FOOTAGE_FREE_SECONDS;
+  return boundSeconds(fallbackSeconds);
 }
 
 /**
  * The narration must fit the footage that actually exists, otherwise the video track ends before the
  * voice over finishes. Falls back to the brief's target when there is no footage at all.
  */
-export function voiceOverBudgetSeconds(base: Timeline, brief: string): number {
+export function voiceOverBudgetSeconds(base: Timeline, brief: string, fallbackSeconds = DEFAULT_FOOTAGE_FREE_SECONDS): number {
   const fps = base.fps || 30;
   const footageEnd = Math.max(0, ...base.tracks.video.map((clip) => clip.startFrame + clip.durationInFrames));
-  const target = targetDurationSeconds(brief);
+  const target = targetDurationSeconds(brief, fallbackSeconds);
   const footageSec = footageEnd / fps;
   const seconds = base.tracks.video.length && footageSec > 0 ? Math.min(target, footageSec) : target;
   return Math.max(3, Math.min(180, seconds));
@@ -263,6 +264,8 @@ type VariantConfig = {
   captionStyle: CaptionClip['style'];
   zoom: boolean;
   withCaptions: boolean;
+  /** `slow` routes the overlays through the long-take style preset. */
+  pacing: 'standard' | 'slow';
   /** Hard timeout for this option's Claude Code run (0 = run to completion). */
   agentTimeoutMs: number;
   /** Hard cap on agent turns for this option (0 = no `--max-turns` flag). */
@@ -273,7 +276,7 @@ export function buildLocalOption(
   base: Timeline,
   transcript: Transcript,
   config: VariantConfig,
-  context: { prompt?: string; skills?: Skill[]; referenceNote?: string; voiceover?: VoiceOverAsset } = {},
+  context: { prompt?: string; skills?: Skill[]; referenceNote?: string; voiceover?: VoiceOverAsset; targetSeconds?: number } = {},
 ): { timeline: Timeline; summary: string } {
   const fps = base.fps || 30;
   const voiceover = context.voiceover;
@@ -292,7 +295,7 @@ export function buildLocalOption(
     ? voiceFrames + Math.max(2, Math.round(fps * 0.25))
     : hasFootage
       ? Math.max(1, footageEnd)
-      : Math.max(1, Math.round(targetDurationSeconds(context.prompt || '') * fps));
+      : Math.max(1, Math.round((context.targetSeconds ?? targetDurationSeconds(context.prompt || '')) * fps));
 
   // Narration drives pacing, so footage is not silence-trimmed under a voice over.
   const segments = voiceover || !hasFootage
@@ -368,6 +371,7 @@ export function buildLocalOption(
     referenceNote: context.referenceNote,
     durationFrames: sceneFrames,
     variant: config.id === 'opsi-2' ? 'opsi-2' : 'opsi-1',
+    pacing: config.pacing,
     // Footage-free options need one animation layer spanning the whole target duration.
     ...(hasFootage ? {} : { sceneFrames }),
     ...(voiceover ? { narration: scriptBeats(voiceover.script) } : {}),
@@ -398,7 +402,11 @@ export function buildLocalOption(
  * Per-option direction plus the user's brief. Active skills, reference notes and the overlay/MCP
  * guide are resolved server-side (see `runAgentEdit`) so they stay out of the brief budget.
  */
-function agentPrompt(label: string, brief: string, context: { footage: string[]; targetSeconds: number; voiceover?: VoiceOverAsset }) {
+function styleDirection(style: StylePresetSpec): string {
+  return style.direction.join('\n');
+}
+
+function agentPrompt(label: string, brief: string, context: { footage: string[]; targetSeconds: number; voiceover?: VoiceOverAsset; style?: StylePresetSpec | null }) {
   const overlayDirection = label === 'Opsi 1'
     ? [
         'Overlay direction for Opsi 1 (informative, structured, still lively):',
@@ -434,6 +442,7 @@ function agentPrompt(label: string, brief: string, context: { footage: string[];
     'Start with get_project_context, then build this option entirely with the MCP editing tools. Do not read or list repository source (remotion/, lib/, app/, components/) — file tools are disabled for this run. There is no tool-call budget: keep going until every layer described above exists, and retry a failing call at most once with corrected arguments.',
     footageRule,
     durationRule,
+    ...(context.style ? [styleDirection(context.style)] : []),
     ...(context.voiceover
       ? [`Voice-over narration is already generated at ${context.voiceover.src} (${context.voiceover.durationSec.toFixed(1)}s, ${context.voiceover.language}/${context.voiceover.style}). Keep that audio clip in place and time overlays/cartoons to these spoken beats: "${context.voiceover.script}"`]
       : []),
@@ -463,6 +472,8 @@ export async function generateOptions(
     skills: Skill[];
     referenceNote?: string;
     useAgent?: boolean;
+    /** Style preset (`auto` follows brief/skills/reference; `slow-explainer` is the long take). */
+    stylePreset?: StylePreset;
     /** Voice Over settings; `enabled: false` skips narration generation entirely. */
     voiceover?: VoiceOverSettings;
     onLog?: (entry: unknown) => void;
@@ -493,6 +504,7 @@ export async function generateOptions(
       withCaptions: effects.wantsCaptions || !suppressCaptions,
       agentTimeoutMs: DEFAULT_AGENT_TIMEOUT_MS,
       maxTurns: 0,
+      pacing: 'standard',
     },
     {
       id: 'opsi-2',
@@ -505,8 +517,23 @@ export async function generateOptions(
       withCaptions: !suppressCaptions,
       agentTimeoutMs: DEFAULT_AGENT_TIMEOUT_MS,
       maxTurns: 0,
+      pacing: 'standard',
     },
   ];
+
+  const preset = stylePresetSpec(input.stylePreset);
+  const targetSeconds = targetDurationSeconds(brief, preset?.targetSeconds);
+  // A style preset owns the tempo: long takes, fewer cuts, no punch-in zoom and a calm narration read.
+  const resolvedConfigs: VariantConfig[] = preset
+    ? configs.map((config) => ({
+        ...config,
+        summaryLead: preset.label,
+        silenceThreshold: preset.silenceThresholdSeconds,
+        wordsPerCaption: preset.wordsPerCaption,
+        zoom: false,
+        pacing: 'slow',
+      }))
+    : configs;
 
   const agentEnabled = input.useAgent !== false;
   const options: EditOption[] = [];
@@ -518,12 +545,13 @@ export async function generateOptions(
   const log = (stage: string, label: string, message: string, extra: Record<string, unknown> = {}) =>
     input.onLog?.({ type: 'option-progress', stage, label, message, ...extra });
 
-  for (const config of configs) {
+  for (const config of resolvedConfigs) {
     const optionStartedAt = Date.now();
     let voiceover: VoiceOverAsset | undefined;
     if (input.voiceover?.enabled) {
-      const settings = input.voiceover;
-      const budgetSeconds = voiceOverBudgetSeconds(base, brief);
+      // A calm preset slows the TTS read and shortens the sentences instead of raising the pitch.
+      const settings: VoiceOverSettings = preset ? { ...input.voiceover, pace: preset.narration.pace } : input.voiceover;
+      const budgetSeconds = voiceOverBudgetSeconds(base, brief, preset?.targetSeconds);
       const script = planVoiceOverScript(brief, settings, config.id, budgetSeconds, base.name);
       log(
         'voiceover',
@@ -544,6 +572,7 @@ export async function generateOptions(
       skills: input.skills,
       referenceNote: input.referenceNote,
       voiceover,
+      targetSeconds,
     });
     let timeline = local.timeline;
     let summary = local.summary;
@@ -570,7 +599,7 @@ export async function generateOptions(
       const result = await runAgentEdit({
         projectId,
         label: config.label,
-        prompt: agentPrompt(config.label, brief, { footage, targetSeconds: targetDurationSeconds(brief), voiceover }),
+        prompt: agentPrompt(config.label, brief, { footage, targetSeconds, voiceover, style: preset }),
         skills: input.skills.map((skill) => ({ name: skill.name, rule: skill.rule, description: skill.description })),
         referenceNotes: input.referenceNote,
         timeoutMs,

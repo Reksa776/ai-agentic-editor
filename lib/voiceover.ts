@@ -31,6 +31,8 @@ export const MAX_VOICE_SCRIPT_CHARS = 4000;
 
 export type VoiceOverLanguage = 'id' | 'en';
 export type VoiceOverStyle = 'hangat' | 'energik' | 'formal';
+/** `calm` is the slow long-take read: slower rate, shorter sentences, a pause between points. */
+export type VoiceOverPace = 'auto' | 'calm';
 export type VoiceOverProvider = 'gemini' | 'edge' | 'openai' | 'elevenlabs' | 'local' | 'placeholder';
 export type VoiceOverVariant = 'opsi-1' | 'opsi-2';
 
@@ -38,6 +40,8 @@ export type VoiceOverSettings = {
   enabled: boolean;
   language: VoiceOverLanguage;
   style: VoiceOverStyle;
+  /** Optional narration pace, set by a style preset (defaults to `auto`). */
+  pace?: VoiceOverPace;
   /** Optional user-written narration. Empty means "let the AI Director write it". */
   script: string;
 };
@@ -78,8 +82,9 @@ export function normalizeVoiceOverSettings(value: unknown): VoiceOverSettings {
   const language: VoiceOverLanguage = raw.language === 'en' ? 'en' : 'id';
   const style: VoiceOverStyle = raw.style === 'energik' || raw.style === 'formal' ? raw.style : 'hangat';
   const script = typeof raw.script === 'string' ? raw.script.trim().slice(0, MAX_VOICE_SCRIPT_CHARS) : '';
+  const pace: VoiceOverPace = raw.pace === 'calm' ? 'calm' : 'auto';
   // Voice Over is on by default: the generator's job is motion graphic + cartoon + narration.
-  return { enabled: raw.enabled !== false, language, style, script };
+  return { enabled: raw.enabled !== false, language, style, script, pace };
 }
 
 function words(text: string): string[] {
@@ -108,11 +113,21 @@ function meaningfulWords(clause: string): number {
 
 const plainWord = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
+/**
+ * Only function words may trail a clause. A content word that doubles as instruction noise ("awal",
+ * "utama", "jelas") carries meaning at the end of a point — stripping it turned "Kenali gejalanya
+ * sejak awal" into "… sejak".
+ */
+const TRAILING_FILLERS = new Set([
+  'dan', 'dengan', 'yang', 'untuk', 'agar', 'supaya', 'dari', 'pada', 'di', 'ke', 'saat', 'ketika',
+  'atau', 'ini', 'itu', 'the', 'and', 'or', 'with', 'for', 'to', 'of', 'in', 'on', 'a', 'an',
+]);
+
 /** Drop "dalam", "dan", "kuat" style filler left at the edges of an instruction clause. */
 function trimFillers(clause: string): string {
   const parts = words(clause);
   while (parts.length && FILLER_WORDS.has(plainWord(parts[0]))) parts.shift();
-  while (parts.length && FILLER_WORDS.has(plainWord(parts[parts.length - 1]))) parts.pop();
+  while (parts.length && TRAILING_FILLERS.has(plainWord(parts[parts.length - 1]))) parts.pop();
   return parts.join(' ').replace(/^[\s"'“”«».,;:]+|[\s"'“”«».,;:]+$/g, '').trim();
 }
 
@@ -176,6 +191,11 @@ function plainWords(text: string): string {
   return words(text).map(plainWord).filter(Boolean).join(' ');
 }
 
+/** Content words only, so "Simpan video ini untuk nanti" and "simpan ini nanti" compare equal. */
+function contentKey(text: string): string {
+  return words(text).map(plainWord).filter((word) => word && !FILLER_WORDS.has(word)).join(' ');
+}
+
 /**
  * Clean one prompt phrase into something speakable: drop production instructions, timings and
  * trailing meta notes ("2 poin utama", "CTA di akhir") without touching the actual content.
@@ -235,7 +255,7 @@ function briefTopic(brief: string, language: VoiceOverLanguage, projectName: str
  */
 function briefPoints(brief: string, topic: string, cta: string | null): string[] {
   const topicKey = plainWords(topic);
-  const ctaKey = cta ? plainWords(cta) : '';
+  const ctaKey = cta ? contentKey(cta) : '';
   const candidates = [
     ...briefListItems(brief).map((item) => cleanPoint(item)),
     ...splitClauses(narrationSource(withoutListItems(brief))).slice(1).map((clause) => cleanPoint(clause)),
@@ -244,7 +264,9 @@ function briefPoints(brief: string, topic: string, cta: string | null): string[]
   for (const candidate of candidates) {
     if (!candidate || meaningfulWords(candidate) < 1) continue;
     if (plainWords(candidate) === topicKey) continue;
-    if (ctaKey && plainWords(candidate) === ctaKey) continue;
+    // The CTA is spoken once, as the closing line: never repeat it as a numbered point.
+    const candidateKey = contentKey(candidate);
+    if (ctaKey && (candidateKey === ctaKey || candidateKey.startsWith(`${ctaKey} `))) continue;
     if (points.some((point) => plainWords(point) === plainWords(candidate))) continue;
     points.push(shorten(candidate, 18));
     if (points.length >= 3) break;
@@ -307,7 +329,9 @@ export function planVoiceOverScript(
 
   // Soft budget: the scene grows to the real narration length, so the user's points are never cut
   // just to hit the target duration. Only a genuinely long read is trimmed.
-  const budgetWords = Math.max(36, Math.min(500, Math.round(durationSec * WORDS_PER_SECOND * 1.5)));
+  const calm = settings.pace === 'calm';
+  // A calm read needs fewer words per second (and shorter clauses) so the pauses stay audible.
+  const budgetWords = Math.max(36, Math.min(500, Math.round(durationSec * (calm ? 1.9 : WORDS_PER_SECOND * 1.5))));
   const id = settings.language === 'id';
   const topic = briefTopic(brief, settings.language, projectName);
   const cta = briefCta(brief);
@@ -316,7 +340,7 @@ export function planVoiceOverScript(
 
   // No list points and no CTA means the brief is one statement: speak that statement itself instead
   // of framing the topic and then repeating it in a second sentence.
-  const statement = points.length ? '' : spokenSentence(cleanPoint(withoutListItems(brief)), 30);
+  const statement = points.length ? '' : spokenSentence(cleanPoint(withoutListItems(brief)), calm ? 20 : 30);
   const lead = !points.length && !cta && statement
     ? statement
     : variant === 'opsi-2'
@@ -328,7 +352,7 @@ export function planVoiceOverScript(
   const ordinals = id ? ['Pertama', 'Kedua', 'Ketiga', 'Keempat'] : ['First', 'Second', 'Third', 'Fourth'];
   const body = points
     .map((point, index) => {
-      const sentence = spokenSentence(point);
+      const sentence = spokenSentence(point, calm ? 14 : 26);
       if (!sentence) return '';
       // A structured read (opsi 1) benefits from ordering; opsi 2 stays short and direct.
       return variant === 'opsi-1' && points.length > 1
@@ -338,7 +362,7 @@ export function planVoiceOverScript(
     .filter(Boolean);
 
   // The prompt's own CTA is spoken verbatim; no generic "follow now" is ever appended.
-  const closing = cta ? spokenSentence(cta, 22) : '';
+  const closing = cta ? spokenSentence(cta, calm ? 16 : 22) : '';
 
   // Trim to the narration budget without dropping the framing line or the CTA.
   const kept: string[] = [lead];
@@ -603,6 +627,8 @@ function voiceFor(provider: VoiceOverProvider, settings: VoiceOverSettings, vari
 }
 
 function rateFor(settings: VoiceOverSettings, variant: VoiceOverVariant): number {
+  // A calm read wins over the per-option energy bias: the preset asked for a slower, softer read.
+  if (settings.pace === 'calm') return 0.94;
   if (settings.style === 'energik' || variant === 'opsi-2') return 1.12;
   if (settings.style === 'formal') return 0.96;
   return 1;

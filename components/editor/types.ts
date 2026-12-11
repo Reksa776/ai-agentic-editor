@@ -43,6 +43,8 @@ export type VoiceOverSettings = {
   language: 'id' | 'en';
   style: 'hangat' | 'energik' | 'formal';
   script: string;
+  /** Set by a style preset: `calm` = slower read, shorter sentences. */
+  pace?: 'auto' | 'calm';
 };
 export type VoiceOverInfo = {
   src: string;
