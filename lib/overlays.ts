@@ -194,8 +194,10 @@ export type LocalOverlayInput = {
    * empty video track still yields a composition with a real duration.
    */
   sceneFrames?: number;
+  /** Frame where the voice over ends; a held tail after it must not push the closing CTA past the read. */
+  voiceEndFrame?: number;
   /** On-screen beats taken from the generated voice-over script, so overlays match the narration. */
-  narration?: { hook: string; callout: string; emphasis: string; points?: string[] };
+  narration?: { hook: string; callout: string; emphasis: string; points?: string[]; title?: string; cta?: string };
 };
 
 /** Lanes keep text clear of the bottom caption band (y ≈ 76–96) and of each other. */
@@ -245,12 +247,15 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
       Math.round(fps * Math.min(slowSpec.titleSeconds, Math.max(2.5, seconds * 0.24))),
     );
     const slowPoints = (narration?.points || []).map((point) => cleanLine(point, 30)).filter(Boolean).slice(0, 3);
-    const beats = slowPoints.length ? slowPoints : [emphasis, calloutText].filter(Boolean);
+    // No listed points: one highlight from the narration, never the same line twice.
+    const beats = slowPoints.length ? slowPoints : [...new Set([emphasis, calloutText].filter(Boolean))].slice(0, 1);
+    // The reference opens on the topic as a question ("BUTTER SUHU RUANG?"), not on point 1.
+    const slowTitle = cleanLine(narration?.title || hook, 42);
     const slowAccent = slowSpec.palette[0];
 
     // 1. Clean title card: a slow fade/rise with the underline sweep, held while the read starts.
     motionGraphics.push(motion('title', { start: 0, duration: titleFrames }, {
-      text: hook,
+      text: slowTitle,
       subtext: projectLabel,
       accent: slowAccent,
       x: 50,
@@ -278,7 +283,12 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
     // 3. Main points, one per long-take beat. They are spread across the scene (not on a fixed 12s
     // grid) so every point lands exactly once, each hold stays inside the preset cadence and no two
     // markers — or the closing CTA — ever overlap.
-    const ctaReserve = Math.round(fps * 4.6);
+    // The closing card starts while the CTA is still being spoken (≈2.6s before the read ends), even
+    // when the scene holds a few seconds past the narration to reach its target length.
+    const ctaReserve = Math.max(
+      Math.round(fps * 4.6),
+      input.voiceEndFrame ? durationFrames - input.voiceEndFrame + Math.round(fps * 2.6) : 0,
+    );
     const beatSpan = Math.max(0, durationFrames - titleFrames - ctaReserve);
     const beatCount = Math.min(3, beats.length);
     const beatGap = beatCount
@@ -310,9 +320,10 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
       Math.max(titleFrames + Math.round(fps), durationFrames - ctaReserve),
     );
     if (durationFrames - ctaStart >= Math.round(fps * 2.5)) {
-      motionGraphics.push(motion('callout', { start: ctaStart, duration: Math.min(Math.round(fps * 4.6), durationFrames - ctaStart) }, {
-        text: cleanLine(narration?.callout || beats[0] || hook, 28),
-        subtext: 'SIMPAN UNTUK NANTI',
+      motionGraphics.push(motion('callout', { start: ctaStart, duration: durationFrames - ctaStart }, {
+        // The brief's own CTA when it has one; otherwise a soft generic save line.
+        text: cleanLine(narration?.cta || narration?.callout || beats[0] || hook, 28),
+        subtext: narration?.cta ? undefined : 'SIMPAN UNTUK NANTI',
         accent: slowAccent,
         direction: 'right',
         // Left of the character column (x ≈ 79) so the closing CTA never sits on top of it.
@@ -498,10 +509,10 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
     const cartoonPalette = pick<CartoonPalette>(['candy', 'sunset'], seed, 3);
     const speech = cleanLine(narration?.hook || hook, slowSpec.cartoon.speechMaxWords * 5);
     const characterStart = Math.min(Math.round(fps * 1.2), Math.max(0, durationFrames - Math.round(fps * 4)));
-    const characterDuration = Math.min(
-      Math.round(fps * 12),
-      Math.max(1, durationFrames - characterStart - Math.round(fps * 4.5)),
-    );
+    // The mascot stays for the whole take (it is the anchor of the long shot); only its speech bubble
+    // is short, so the comic punchline later lands on a character that is still on screen.
+    const characterDuration = Math.max(1, durationFrames - characterStart);
+    const speechFrames = Math.min(Math.round(fps * 9), characterDuration - Math.round(fps * 1.2));
     if (characterDuration >= Math.round(fps * 3)) {
       cartoons.push(cartoon('character', { start: characterStart, duration: characterDuration }, {
         character,
@@ -511,7 +522,7 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
         palette: cartoonPalette,
         text: speech,
         speechStartFrame: Math.round(fps * 0.8),
-        speechEndFrame: Math.max(Math.round(fps * 0.8) + 1, characterDuration - Math.round(fps * 1.2)),
+        speechEndFrame: Math.max(Math.round(fps * 0.8) + 1, speechFrames),
         x: slowSpec.cartoon.x,
         y: slowSpec.cartoon.y,
         scale: slowSpec.cartoon.scale,
@@ -523,8 +534,14 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
 
     // Punchline: the single loud comic beat of the edit. It lands in the top band (like the
     // reference's headline) so it never collides with the character, the point markers or the CTA.
+    // It lands right before the closing CTA card (same 4.6s reserve as the motion layer), so the
+    // punchline and the CTA never share the screen.
     const punchDuration = Math.min(Math.round(fps * 3.6), durationFrames);
-    const punchStart = Math.max(0, durationFrames - punchDuration);
+    const ctaReserveFrames = Math.max(
+      Math.round(fps * 4.6),
+      input.voiceEndFrame ? durationFrames - input.voiceEndFrame + Math.round(fps * 2.6) : 0,
+    );
+    const punchStart = Math.max(0, Math.min(durationFrames - punchDuration, durationFrames - ctaReserveFrames - punchDuration));
     cartoons.push(cartoon('popup', { start: punchStart, duration: punchDuration }, {
       text: cleanLine(narration?.emphasis || hook, 22),
       subtext: cleanLine(narration?.callout || 'CATAT INI', 22),

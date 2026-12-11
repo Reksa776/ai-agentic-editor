@@ -291,16 +291,15 @@ export function buildLocalOption(
 
   const voiceFrames = voiceover ? Math.max(1, Math.round(voiceover.durationSec * fps)) : 0;
   // Narration defines the scene length; a short tail lets the last caption breathe. A read that lands
-  // slightly short of the requested target holds the closing card instead of shrinking the video, but
-  // the hold is capped (15%, max 6s) so the edit never ends on a long silent tail.
+  // short of the requested target holds the closing card towards the target instead of shrinking the
+  // video, but the hold is capped (15%, max 6s) so the edit never ends on a long silent tail. With
+  // footage the hold never runs past the last real frame.
   const tailFrames = Math.max(2, Math.round(fps * 0.25));
   const targetFrames = Math.round((context.targetSeconds ?? 0) * fps);
   const maxHoldFrames = Math.min(Math.round(fps * 6), Math.round(fps * Math.max(2.5, (context.targetSeconds ?? 0) * 0.15)));
+  const heldFrames = targetFrames > 0 ? Math.min(targetFrames, voiceFrames + maxHoldFrames) : 0;
   const sceneFrames = voiceover
-    ? Math.max(
-        voiceFrames + tailFrames,
-        targetFrames > 0 && targetFrames - voiceFrames <= maxHoldFrames ? targetFrames : 0,
-      )
+    ? Math.max(voiceFrames + tailFrames, hasFootage ? Math.min(heldFrames, footageEnd) : heldFrames)
     : hasFootage
       ? Math.max(1, footageEnd)
       : Math.max(1, Math.round((context.targetSeconds ?? targetDurationSeconds(context.prompt || '')) * fps));
@@ -383,7 +382,8 @@ export function buildLocalOption(
     pacing: config.pacing,
     // Footage-free options need one animation layer spanning the whole target duration.
     ...(hasFootage ? {} : { sceneFrames }),
-    ...(voiceover ? { narration: scriptBeats(voiceover.script) } : {}),
+    ...(voiceover ? { voiceEndFrame: voiceFrames } : {}),
+    ...(voiceover ? { narration: scriptBeats(voiceover.script, context.prompt || '') } : {}),
   });
 
   const timeline: Timeline = normalizeTimeline({
@@ -569,6 +569,20 @@ export async function generateOptions(
       );
       input.onStatus?.('claude_generating', `Menyiapkan Voice Over ${config.label} (${settings.language}/${settings.style})…`);
       voiceover = await synthesizeVoiceOver(projectId, config.id, script, settings, budgetSeconds);
+      // Keep the read in sync with the target: providers differ in speed (Gemini vs edge-tts), so a
+      // calm auto-written script that lands >12% off the target is re-planned once against the
+      // measured words/second. A manual script or a placeholder is never rewritten.
+      const drift = voiceover.durationSec / budgetSeconds;
+      if (preset && !voiceover.synthetic && !settings.script.trim() && (drift > 1.12 || drift < 0.85)) {
+        const refit = planVoiceOverScript(brief, settings, config.id, budgetSeconds / drift, base.name);
+        if (refit !== script) {
+          const retry = await synthesizeVoiceOver(projectId, config.id, refit, settings, budgetSeconds);
+          if (!retry.synthetic && Math.abs(retry.durationSec - budgetSeconds) < Math.abs(voiceover.durationSec - budgetSeconds)) {
+            log('voiceover', config.label, `${config.label} · naskah disesuaikan ${voiceover.durationSec.toFixed(1)}s → ${retry.durationSec.toFixed(1)}s (target ${budgetSeconds.toFixed(1)}s)`);
+            voiceover = retry;
+          }
+        }
+      }
       if (voiceover.warning) warnings.push(`${config.label}: ${voiceover.warning}`);
       log(
         'voiceover-done',

@@ -68,6 +68,10 @@ export type VoiceOverBeats = {
   emphasis: string;
   /** Up to three short numbered beats from the script (poin 1/2/3) for the `steps` overlay. */
   points: string[];
+  /** Opening title (the spoken hook question, e.g. "Butter suhu ruang?"), when the script has one. */
+  title?: string;
+  /** The brief's own call to action, so the closing card shows it instead of a generic line. */
+  cta?: string;
 };
 
 const LANGUAGE_LABEL: Record<VoiceOverLanguage, string> = { id: 'Indonesia', en: 'English' };
@@ -76,6 +80,8 @@ export const VOICE_OVER_STYLES: VoiceOverStyle[] = ['hangat', 'energik', 'formal
 
 /** Default narration speed used to budget a script against the scene length. */
 const WORDS_PER_SECOND = 2.35;
+/** Spoken words per second for a calm read, pauses included (see `planVoiceOverScript`). */
+export const CALM_WORDS_PER_SECOND = { id: 1.5, en: 2.1 } as const;
 
 export function normalizeVoiceOverSettings(value: unknown): VoiceOverSettings {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -237,14 +243,27 @@ function withoutListItems(brief: string): string {
   return brief.replace(LIST_ITEM_PATTERN, ' ');
 }
 
-/** Topic of the narration: the quoted subject when the prompt names one, else the first clause. */
+const TOPIC_FIELD = /^[ \t]*(?:topik|tema|judul|topic|subject)[ \t]*[:：][ \t]*(.+)$/im;
+const LABELLED_LINE = /^[ \t]*(?:topik|tema|judul|topic|subject|cta|call\s*to\s*action|ajakan|penutup)[ \t]*[:：].*$/gim;
+
+/** Labelled brief fields ("Topik: …", "CTA: …") are read on their own, never as talking points. */
+function withoutLabelledLines(brief: string): string {
+  return brief.replace(LABELLED_LINE, ' ');
+}
+
+/** Topic of the narration: the labelled/quoted subject when the prompt names one, else the first clause. */
 function briefTopic(brief: string, language: VoiceOverLanguage, projectName: string): string {
+  const field = TOPIC_FIELD.exec(brief);
+  if (field) {
+    const value = cleanPoint(field[1]);
+    if (meaningfulWords(value) >= 1) return shorten(value, 10);
+  }
   const quoted = /["“'‘]([^"”'’\n]{3,80})["”'’]/.exec(brief);
   if (quoted) {
     const value = cleanPoint(quoted[1]);
     if (meaningfulWords(value) >= 1) return shorten(value, 10);
   }
-  const source = narrationSource(withoutListItems(brief));
+  const source = narrationSource(withoutListItems(withoutLabelledLines(brief)));
   const clause = splitClauses(source)[0];
   const value = clause || cleanPoint(projectName) || (language === 'en' ? 'this idea' : 'ide ini');
   return shorten(value, 10);
@@ -260,7 +279,10 @@ function briefPoints(brief: string, topic: string, cta: string | null): string[]
   const ctaKey = cta ? contentKey(cta) : '';
   const candidates = [
     ...briefListItems(brief).map((item) => cleanPoint(item)),
-    ...splitClauses(narrationSource(withoutListItems(brief))).slice(1).map((clause) => cleanPoint(clause)),
+    // The first free clause is the topic only when no labelled topic exists.
+    ...splitClauses(narrationSource(withoutListItems(withoutLabelledLines(brief))))
+      .slice(TOPIC_FIELD.test(brief) ? 0 : 1)
+      .map((clause) => cleanPoint(clause)),
   ];
   const points: string[] = [];
   for (const candidate of candidates) {
@@ -277,12 +299,15 @@ function briefPoints(brief: string, topic: string, cta: string | null): string[]
 }
 
 /** Explicit call to action from the prompt ("CTA: …", "Follow sekarang"), when it really has one. */
-function briefCta(brief: string): string | null {
+export function briefCta(brief: string): string | null {
   const labelled = CTA_PREFIX.exec(brief);
   if (labelled) {
     const tail = brief.slice(labelled.index + labelled[0].length).split(/[\n]|(?<=[.!?])\s+/)[0];
     const value = cleanPoint(tail);
     if (meaningfulWords(value) >= 2) return value;
+    // "Simpan video ini" loses "video" to the noise filter: a labelled CTA is still the user's line.
+    const raw = tail.replace(/^[\s"“'‘]+|[\s"”'’.!?]+$/g, '').replace(/\s+/g, ' ');
+    if (words(raw).length >= 2 && words(raw).length <= 20) return raw;
   }
   const clause = splitClauses(narrationSource(brief)).find((candidate) => CTA_VERB.test(candidate));
   if (!clause) return null;
@@ -315,19 +340,27 @@ function withOrdinal(sentence: string, ordinal: string): string {
  */
 const NARRATION_DEPTH = {
   id: {
-    preview: (count: string) => `Ada ${count} hal yang perlu kamu tahu.`,
+    preview: (count: string) => `Ada ${count} hal yang perlu kamu perhatikan.`,
     echo: [
       'Poin ini singkat, tapi penting untuk diingat.',
       'Kalau diingat dari awal, sisanya jadi lebih mudah diikuti.',
+      'Coba perhatikan bagian ini pelan-pelan.',
     ],
-    bridge: 'Sekarang, lanjut ke poin berikutnya.',
+    bridge: ['Sekarang, lanjut ke poin berikutnya.', 'Lalu, ada satu hal lagi.'],
     recapLead: 'Jadi,',
+    recapJoin: 'lalu',
+    recapLast: 'dan',
+    // The reference's turn before the CTA ("Hal kecil seperti ini bisa berpengaruh besar").
+    consequence: 'Hal kecil seperti ini bisa berpengaruh besar.',
+    softClose: 'Semoga membantu, ya.',
     // A brief with no points still needs a read: these lines frame the topic without adding a claim.
     topic: [
       'Kita bahas pelan-pelan, dari hal yang paling dasar.',
       'Nama ini mungkin sudah pernah kamu dengar.',
       'Yang penting, pahami dulu intinya sebelum lanjut.',
+      'Tidak perlu terburu-buru, simak satu per satu.',
       'Kalau dasarnya sudah jelas, sisanya lebih mudah diikuti.',
+      'Coba ingat lagi saat kamu membutuhkannya nanti.',
     ],
   },
   en: {
@@ -335,20 +368,54 @@ const NARRATION_DEPTH = {
     echo: [
       'It is a short point, but an important one.',
       'Remember it early and the rest is easier to follow.',
+      'Take a moment with this one.',
     ],
-    bridge: 'Now, on to the next point.',
+    bridge: ['Now, on to the next point.', 'Then, there is one more thing.'],
     recapLead: 'So,',
+    recapJoin: 'then',
+    recapLast: 'and',
+    consequence: 'Small details like this can make a big difference.',
+    softClose: 'Hope this helps.',
     topic: [
       "Let's take it slowly, starting from the basics.",
       'You may have heard this name before.',
       'What matters is understanding the idea before moving on.',
+      'No need to rush, take it one step at a time.',
       'Once the basics are clear, the rest is easier to follow.',
+      'Keep it in mind for the next time you need it.',
     ],
   },
 } as const;
 
-/** Recap/preview lines are structure, not content: overlays must not use them as main points. */
-const DEPTH_LINE = /(?:ada\s+(?:satu|dua|tiga|empat)\s+hal|poin\s+ini\s+singkat|tapi\s+penting\s+untuk\s+diingat|kalau\s+diingat\s+dari\s+awal|sisanya\s+jadi\s+lebih\s+mudah\s+diikuti|lanjut\s+ke\s+poin\s+berikutnya|there\s+(?:are|is)\s+\w+\s+things|it\s+is\s+a\s+short\s+point|an\s+important\s+one|remember\s+it\s+early|the\s+rest\s+is\s+easier\s+to\s+follow|on\s+to\s+the\s+next\s+point|^jadi,|^so,|^sekarang,|^now,)/i;
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Every fixed framing sentence, matched without its final punctuation. */
+const FIXED_DEPTH_LINES = [NARRATION_DEPTH.id, NARRATION_DEPTH.en].flatMap((depth) => [
+  ...depth.echo,
+  ...depth.bridge,
+  ...depth.topic,
+  depth.consequence,
+  depth.softClose,
+]);
+
+/** Recap/preview/framing lines are structure, not content: overlays must not use them as main points. */
+const DEPTH_LINE = new RegExp(
+  [
+    'ada\\s+(?:satu|dua|tiga|empat)\\s+hal',
+    'there\\s+(?:are|is)\\s+\\w+\\s+things',
+    '^ini\\s+yang\\s+perlu\\s+kamu\\s+tahu\\s+soal',
+    '^langsung\\s+ke\\s+poinnya',
+    '^kita\\s+bahas\\s+.+\\s+secara\\s+ringkas',
+    '^here\\s+is\\s+what\\s+you\\s+need\\s+to\\s+know',
+    '^straight\\s+to\\s+the\\s+point',
+    "^let's\\s+go\\s+over\\s+.+\\s+briefly",
+    '^jadi,',
+    '^so,',
+    '^sekarang,',
+    '^now,',
+    ...FIXED_DEPTH_LINES.map((line) => `^${escapeRegExp(line.replace(/[.!?]+$/, '')).replace(/\s+/g, '\\s+')}`),
+  ].join('|'),
+  'i',
+);
 
 export function isNarrationDepthLine(sentence: string): boolean {
   return DEPTH_LINE.test(sentence.trim());
@@ -386,7 +453,11 @@ export function planVoiceOverScript(
   const calm = settings.pace === 'calm';
   // A calm read needs fewer words per second (and shorter clauses) so the pauses stay audible. The
   // budget is the target, not a ceiling: a two-line brief must still fill a 38s explainer.
-  const budgetWords = Math.max(14, Math.min(500, Math.round(durationSec * (calm ? 1.9 : WORDS_PER_SECOND * 1.5))));
+  // Calm rates are measured, not guessed: edge-tts id-ID at -6% reads ~1.5 words/s once sentence
+  // pauses are included (72 words -> 48s), English ~2.1. `generateOptions` re-plans once against the
+  // real audio length if a provider still lands far from the target.
+  const calmWordsPerSecond = settings.language === 'id' ? CALM_WORDS_PER_SECOND.id : CALM_WORDS_PER_SECOND.en;
+  const budgetWords = Math.max(14, Math.min(500, Math.round(durationSec * (calm ? calmWordsPerSecond : WORDS_PER_SECOND * 1.5))));
   const id = settings.language === 'id';
   const topic = briefTopic(brief, settings.language, projectName);
   const cta = briefCta(brief);
@@ -417,49 +488,63 @@ export function planVoiceOverScript(
     .filter(Boolean);
 
   // The prompt's own CTA is spoken verbatim; no generic "follow now" is ever appended.
-  const closing = cta ? spokenSentence(cta, calm ? 16 : 22) : '';
+  // A labelled CTA the noise filter would gut ("Simpan video ini" -> "Simpan") is spoken as written.
+  const closing = cta
+    ? (meaningfulWords(cleanPoint(cta)) >= 2 ? spokenSentence(cta, calm ? 16 : 22) : endSentence(capitalize(cta)))
+    : '';
 
-  // Fill the spoken budget with structure around the points (preview, one restatement per point,
-  // a transition and a recap) so a calm explainer reaches its target length instead of ending after
-  // two short lines. Only the framing is added: the user's own points are never rewritten.
+  // Fill the spoken budget with structure around the points (hook question, preview, one
+  // restatement per point, transitions, a recap and a consequence line) so a calm explainer reaches
+  // its target length instead of ending after two short lines. Only framing is added: the user's own
+  // points and CTA are never rewritten, and they are always kept — framing only uses the words left.
   const depth = id ? NARRATION_DEPTH.id : NARRATION_DEPTH.en;
+  const lower = (value: string) => `${value.charAt(0).toLowerCase()}${value.slice(1)}`;
+  const hookQuestion = points.length && topic ? `${capitalize(topic).replace(/[.,;:!?]+$/, '')}?` : '';
   const preview = points.length >= 2 ? depth.preview(countWord(points.length, settings.language)) : '';
   const recapPoints = points.length >= 2
     ? points
-        .map((point) => spokenSentence(point, calm ? 14 : 26).replace(/[.!?]+$/, ''))
+        .map((point) => spokenSentence(point, calm ? 10 : 20).replace(/[.!?]+$/, ''))
         .filter(Boolean)
     : [];
   const recap = recapPoints.length
-    ? endSentence(`${depth.recapLead} ${recapPoints[0].charAt(0).toLowerCase()}${recapPoints[0].slice(1)}${
-        recapPoints.length > 1 ? `, lalu ${recapPoints[1].charAt(0).toLowerCase()}${recapPoints[1].slice(1)}` : ''
-      }`)
+    ? endSentence(`${depth.recapLead} ${recapPoints
+        .map((point, index) => (index === 0 ? lower(point) : `${index === recapPoints.length - 1 && index > 1 ? depth.recapLast : depth.recapJoin} ${lower(point)}`))
+        .join(', ')}`)
     : '';
 
-  // Add lines in reading order while they fit the budget, so the read fills the scene without a
-  // long tail of silence. The CTA is always kept: it is the one line the brief explicitly asked for.
-  const kept: string[] = [lead];
-  let used = words(lead).length;
-  const add = (sentence: string): boolean => {
-    if (!sentence) return false;
-    const count = words(sentence).length;
-    if (kept.length > 1 && used + count > budgetWords) return false;
-    kept.push(sentence);
-    used += count;
-    return true;
+  type Line = { text: string; priority: number };
+  // Reading order; `priority` decides which framing survives a tight budget (0 = always kept).
+  const lines: Line[] = [];
+  const push = (text: string, priority: number) => {
+    if (text) lines.push({ text, priority });
   };
-
-  add(preview);
-  // No listed points: hold the read together with topic framing instead of ending after one line.
-  if (!body.length) depth.topic.forEach(add);
+  // The question hook is the calm style's opening (reference: "Butter suhu ruang?").
+  if (calm) push(hookQuestion, 2);
+  push(lead, 0);
+  push(preview, 1);
+  if (!body.length) depth.topic.forEach((line, index) => push(line, 3 + index));
   body.forEach((sentence, index) => {
-    if (!add(sentence)) return;
-    add(depth.echo[index % depth.echo.length]);
-    if (index < body.length - 1) add(depth.bridge);
+    push(sentence, 0);
+    push(depth.echo[index % depth.echo.length], 3 + index);
+    if (index < body.length - 1) push(depth.bridge[index % depth.bridge.length], 6 + index);
   });
-  add(recap);
-  if (closing) kept.push(closing);
+  push(recap, 2);
+  if (calm) push(depth.consequence, 9);
+  if (closing) push(closing, 0);
+  else if (calm) push(depth.softClose, 10);
 
-  return kept.join(' ');
+  const keep = new Set<Line>(lines.filter((line) => line.priority === 0));
+  let used = [...keep].reduce((sum, line) => sum + words(line.text).length, 0);
+  // Framing is added by priority while it fits; a calm read may run ~8% over so the tail is not silent.
+  const ceiling = Math.round(budgetWords * (calm ? 1.08 : 1));
+  for (const line of [...lines].filter((item) => item.priority > 0).sort((x, y) => x.priority - y.priority)) {
+    const count = words(line.text).length;
+    if (used >= budgetWords) break;
+    if (used + count > ceiling) continue;
+    keep.add(line);
+    used += count;
+  }
+  return lines.filter((line) => keep.has(line)).map((line) => line.text).join(' ');
 }
 
 /** A closing call to action is not a "poin" beat, so it is kept off the point markers. */
@@ -471,7 +556,11 @@ const CTA_START = /^\s*(?:simpan|save|ikuti|follow|subscribe|klik|click|download
  * The first sentence is only the framing line ("Ini yang perlu kamu tahu soal X"), which reads
  * badly as a headline, so the content sentences are preferred when the script has any.
  */
-export function scriptBeats(script: string): VoiceOverBeats {
+export function scriptBeats(script: string, brief = ''): VoiceOverBeats {
+  const ctaLine = brief ? briefCta(brief) : null;
+  const ctaKey = ctaLine ? contentKey(ctaLine) : '';
+  const isCta = (sentence: string) => Boolean(ctaKey) && contentKey(sentence).startsWith(ctaKey.split(' ').slice(0, 3).join(' '));
+  const question = script.split(/(?<=[.!?])\s+/)[0]?.trim() || '';
   const stripOrdinal = /^(?:pertama|kedua|ketiga|keempat|first|second|third|fourth)\b[,;:]?\s*/i;
   // Filter at sentence level before splitting: a depth line is one whole sentence, and splitting it
   // on its commas leaves a fragment ("tapi penting untuk diingat") that would read like a main point.
@@ -480,6 +569,7 @@ export function scriptBeats(script: string): VoiceOverBeats {
     .filter((sentence) => !/^\s*(?:jadi,|so,)/i.test(sentence))
     .filter((sentence) => !isNarrationDepthLine(sentence))
     .filter((sentence) => !CTA_START.test(sentence))
+    .filter((sentence) => !isCta(sentence))
     .flatMap((sentence) => splitClauses(sentence))
     .map((sentence) => sentence.replace(/[.!?]+$/, '').replace(stripOrdinal, '').trim())
     .filter(Boolean);
@@ -494,7 +584,8 @@ export function scriptBeats(script: string): VoiceOverBeats {
     .slice(0, 3)
     .map((sentence) => shorten(sentence, 5).replace(/…$/, '').trim())
     .filter(Boolean);
-  return { hook, callout, emphasis, points };
+  const title = /\?$/.test(question) && words(question).length <= 8 ? question : undefined;
+  return { hook, callout, emphasis, points, ...(title ? { title } : {}), ...(ctaLine ? { cta: ctaLine } : {}) };
 }
 
 type TimedWord = { word: string; start: number; end: number };
