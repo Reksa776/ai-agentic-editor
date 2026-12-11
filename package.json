@@ -8,7 +8,11 @@
     "start": "next start -H 0.0.0.0",
     "mcp": "tsx mcp-server/index.ts",
     "typecheck": "tsc --noEmit",
-    "ingest:cli": "tsx scripts/ingest-cli.ts"
+    "ingest:cli": "tsx scripts/ingest-cli.ts",
+    "assets:init": "tsx scripts/assets.ts init",
+    "assets:sync": "tsx scripts/assets.ts sync",
+    "assets:sfx": "tsx scripts/assets.ts sfx",
+    "assets:list": "tsx scripts/assets.ts list"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",

@@ -1,0 +1,325 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-11T04:16:51.035Z",
+  "root": "/home/absolute/experiment-ai-editor/assets-library",
+  "assets": [
+    {
+      "id": "bg-ember-rose",
+      "kind": "image",
+      "file": "images/bg-ember-rose.png",
+      "label": "Ember rose backdrop",
+      "category": "background",
+      "tags": [
+        "background",
+        "warm",
+        "rose",
+        "dramatic",
+        "vertical",
+        "image"
+      ],
+      "roles": [
+        "backdrop"
+      ],
+      "durationSec": 0,
+      "width": 1080,
+      "height": 1920,
+      "description": "Warm rose-to-black gradient, for a dramatic explainer opening.",
+      "generated": true
+    },
+    {
+      "id": "bg-ink-cyan",
+      "kind": "image",
+      "file": "images/bg-ink-cyan.png",
+      "label": "Ink cyan backdrop",
+      "category": "background",
+      "tags": [
+        "background",
+        "dark",
+        "cyan",
+        "tech",
+        "vertical",
+        "image"
+      ],
+      "roles": [
+        "backdrop"
+      ],
+      "durationSec": 0,
+      "width": 1080,
+      "height": 1920,
+      "description": "Dark indigo-to-black vertical gradient with a cyan glow at the top left.",
+      "generated": true
+    },
+    {
+      "id": "bg-violet-drift",
+      "kind": "image",
+      "file": "images/bg-violet-drift.png",
+      "label": "Violet drift backdrop",
+      "category": "background",
+      "tags": [
+        "background",
+        "violet",
+        "purple",
+        "gradient",
+        "vertical",
+        "image"
+      ],
+      "roles": [
+        "backdrop"
+      ],
+      "durationSec": 0,
+      "width": 1080,
+      "height": 1920,
+      "description": "Violet gradient with a soft magenta glow at the lower right.",
+      "generated": true
+    },
+    {
+      "id": "frame-soft",
+      "kind": "overlay",
+      "file": "overlays/frame-soft.svg",
+      "label": "Soft frame",
+      "category": "sticker",
+      "tags": [
+        "frame",
+        "border",
+        "layout",
+        "vignette",
+        "overlay"
+      ],
+      "roles": [
+        "sticker"
+      ],
+      "durationSec": 0,
+      "width": 900,
+      "height": 1500,
+      "description": "Rounded double frame that gives a card-like layout.",
+      "generated": true
+    },
+    {
+      "id": "sticker-arrow",
+      "kind": "overlay",
+      "file": "overlays/sticker-arrow.svg",
+      "label": "Pointer arrow",
+      "category": "sticker",
+      "tags": [
+        "arrow",
+        "pointer",
+        "callout",
+        "direction",
+        "overlay"
+      ],
+      "roles": [
+        "sticker"
+      ],
+      "durationSec": 0,
+      "width": 800,
+      "height": 800,
+      "description": "Dashed pointer arrow that can point at part of the frame.",
+      "generated": true
+    },
+    {
+      "id": "sticker-badge",
+      "kind": "overlay",
+      "file": "overlays/sticker-badge.svg",
+      "label": "Check badge",
+      "category": "sticker",
+      "tags": [
+        "badge",
+        "check",
+        "tip",
+        "label",
+        "info",
+        "overlay"
+      ],
+      "roles": [
+        "sticker"
+      ],
+      "durationSec": 0,
+      "width": 800,
+      "height": 540,
+      "description": "Pill badge with a check mark, for a tip or a confirmed point.",
+      "generated": true
+    },
+    {
+      "id": "sticker-star",
+      "kind": "overlay",
+      "file": "overlays/sticker-star.svg",
+      "label": "Starburst",
+      "category": "sticker",
+      "tags": [
+        "star",
+        "burst",
+        "comic",
+        "emphasis",
+        "punchline",
+        "overlay"
+      ],
+      "roles": [
+        "sticker"
+      ],
+      "durationSec": 0,
+      "width": 800,
+      "height": 800,
+      "description": "Comic starburst behind a punchline or an emphasis word.",
+      "generated": true
+    },
+    {
+      "id": "sticker-underline",
+      "kind": "overlay",
+      "file": "overlays/sticker-underline.svg",
+      "label": "Swash underline",
+      "category": "sticker",
+      "tags": [
+        "underline",
+        "swash",
+        "title",
+        "emphasis",
+        "overlay"
+      ],
+      "roles": [
+        "sticker"
+      ],
+      "durationSec": 0,
+      "width": 1000,
+      "height": 220,
+      "description": "Hand-drawn underline for a title or a highlighted phrase.",
+      "generated": true
+    },
+    {
+      "id": "sfx-ambient",
+      "kind": "sfx",
+      "file": "sfx/ambient.wav",
+      "label": "Ambient bed",
+      "category": "ambient",
+      "tags": [
+        "ambient",
+        "bed",
+        "pad",
+        "soft",
+        "background",
+        "explainer",
+        "sfx"
+      ],
+      "roles": [
+        "ambient"
+      ],
+      "durationSec": 9,
+      "description": "Soft detuned drone with a slow tremolo; a quiet bed under a long-take explanation.",
+      "volume": 0.14,
+      "generated": true
+    },
+    {
+      "id": "sfx-click",
+      "kind": "sfx",
+      "file": "sfx/click.wav",
+      "label": "Click",
+      "category": "accent",
+      "tags": [
+        "click",
+        "ui",
+        "tick",
+        "beat",
+        "small",
+        "sfx"
+      ],
+      "roles": [
+        "notice",
+        "accent"
+      ],
+      "durationSec": 0.12,
+      "description": "Tiny high tick for a numbered point or a small UI motion.",
+      "volume": 0.3,
+      "generated": true
+    },
+    {
+      "id": "sfx-ding",
+      "kind": "sfx",
+      "file": "sfx/ding.wav",
+      "label": "Ding",
+      "category": "notice",
+      "tags": [
+        "ding",
+        "bell",
+        "notice",
+        "chime",
+        "reveal",
+        "sfx"
+      ],
+      "roles": [
+        "notice",
+        "accent"
+      ],
+      "durationSec": 2.2,
+      "description": "Bright bell with two echoes; marks a reveal or the last numbered point.",
+      "volume": 0.28,
+      "generated": true
+    },
+    {
+      "id": "sfx-pop",
+      "kind": "sfx",
+      "file": "sfx/pop.wav",
+      "label": "Pop",
+      "category": "accent",
+      "tags": [
+        "pop",
+        "ui",
+        "accent",
+        "short",
+        "tiktok",
+        "sfx"
+      ],
+      "roles": [
+        "accent",
+        "transition"
+      ],
+      "durationSec": 0.3,
+      "description": "Short pitched blip with a fast decay; lands an overlay badge or a caption chunk.",
+      "volume": 0.42,
+      "generated": true
+    },
+    {
+      "id": "sfx-punchline",
+      "kind": "sfx",
+      "file": "sfx/punchline.wav",
+      "label": "Punchline impact",
+      "category": "impact",
+      "tags": [
+        "impact",
+        "punch",
+        "bass",
+        "punchline",
+        "hit",
+        "sfx"
+      ],
+      "roles": [
+        "punchline"
+      ],
+      "durationSec": 0.9,
+      "description": "Low thump plus a short noise burst for the one loud comic beat of the edit.",
+      "volume": 0.38,
+      "generated": true
+    },
+    {
+      "id": "sfx-whoosh",
+      "kind": "sfx",
+      "file": "sfx/whoosh.wav",
+      "label": "Whoosh",
+      "category": "transition",
+      "tags": [
+        "whoosh",
+        "swoosh",
+        "transition",
+        "swipe",
+        "noise",
+        "sfx"
+      ],
+      "roles": [
+        "intro",
+        "transition"
+      ],
+      "durationSec": 1.1,
+      "description": "Filtered-noise swell that covers a wipe, a zoom or the opening cut.",
+      "volume": 0.4,
+      "generated": true
+    }
+  ]
+}

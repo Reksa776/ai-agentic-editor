@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { normalizeTimeline, timelineDurationFrames, type CaptionClip, type Timeline, type Transcript, type TranscriptWord, type VideoClip } from '../types/timeline';
+import { normalizeTimeline, timelineDurationFrames, type AudioClip, type CaptionClip, type Timeline, type Transcript, type TranscriptWord, type VideoClip } from '../types/timeline';
 import { listSources, readProjectJson, readTimeline, readTranscript, writeProjectJson, writeTimeline } from './projects';
 import { runAgentEdit, formatAgentDuration, DEFAULT_AGENT_TIMEOUT_MS, type AgentStatus } from './agent';
 import { buildLocalOverlays, OVERLAY_AGENT_GUIDE } from './overlays';
+import { planRawAssets, rawAssetPromptNote, type RawAssetPlan } from './assets';
 import { skillEffects, type Skill } from './skills';
 import { stylePresetSpec, type StylePreset, type StylePresetSpec } from './style-presets';
 import {
@@ -277,7 +278,7 @@ export function buildLocalOption(
   base: Timeline,
   transcript: Transcript,
   config: VariantConfig,
-  context: { prompt?: string; skills?: Skill[]; referenceNote?: string; voiceover?: VoiceOverAsset; targetSeconds?: number } = {},
+  context: { prompt?: string; skills?: Skill[]; referenceNote?: string; voiceover?: VoiceOverAsset; targetSeconds?: number; rawAssets?: RawAssetPlan } = {},
 ): { timeline: Timeline; summary: string } {
   const fps = base.fps || 30;
   const voiceover = context.voiceover;
@@ -385,6 +386,22 @@ export function buildLocalOption(
     ...(hasFootage ? {} : { sceneFrames }),
     ...(voiceover ? { voiceEndFrame: voiceFrames } : {}),
     ...(voiceover ? { narration: scriptBeats(voiceover.script, context.prompt || '') } : {}),
+    ...(context.rawAssets
+      ? {
+          rawAssets: {
+            ...(context.rawAssets.backdrop ? { image: context.rawAssets.backdrop.src } : {}),
+            ...(context.rawAssets.sticker ? { sticker: context.rawAssets.sticker.src } : {}),
+          },
+        }
+      : {}),
+  });
+
+  // Sound FX from the raw asset library: clamped to the scene so a hit never runs past the last frame.
+  const sfx: AudioClip[] = (context.rawAssets?.sfx || []).flatMap((entry) => {
+    const startFrame = Math.min(Math.max(0, entry.startFrame), Math.max(0, sceneFrames - 1));
+    const durationInFrames = Math.min(entry.durationInFrames, sceneFrames - startFrame);
+    if (durationInFrames < Math.max(1, Math.round(fps * 0.12))) return [];
+    return [{ id: randomUUID(), src: entry.src, startFrame, durationInFrames, volume: entry.volume, kind: 'sfx' as const }];
   });
 
   const timeline: Timeline = normalizeTimeline({
@@ -393,9 +410,12 @@ export function buildLocalOption(
       video: trimmedVideo,
       broll: [],
       captions,
-      audio: voiceover
-        ? [...base.tracks.audio.filter((clip) => clip.kind !== 'voiceover'), voiceOverAudioClip(voiceover, fps)]
-        : base.tracks.audio,
+      // Old generated SFX are dropped so re-generating never stacks two hits on the same beat.
+      audio: [
+        ...base.tracks.audio.filter((clip) => clip.kind !== 'voiceover' && clip.kind !== 'sfx'),
+        ...(voiceover ? [voiceOverAudioClip(voiceover, fps)] : []),
+        ...sfx,
+      ],
       motionGraphics: overlays.motionGraphics,
       cartoons: overlays.cartoons,
     },
@@ -404,7 +424,9 @@ export function buildLocalOption(
   const voiceNote = voiceover
     ? ` · VO ${voiceover.durationSec.toFixed(1)}s (${voiceover.synthetic ? 'placeholder' : voiceover.provider})`
     : '';
-  const summary = `${config.summaryLead} · ${durationSec.toFixed(1)}s · ${trimmedVideo.length} clip${trimmedVideo.length === 1 ? '' : 's'}${hasFootage ? '' : ' (tanpa footage)'} · ${captions.length} caption${captions.length === 1 ? '' : 's'} · ${overlays.motionGraphics.length} motion · ${overlays.cartoons.length} cartoon${voiceNote}`;
+  // Raw assets are counted separately: they are the files the local builder staged in the project.
+  const assetNote = context.rawAssets?.used.length ? ` · ${sfx.length} SFX · ${context.rawAssets.used.length} aset mentah` : '';
+  const summary = `${config.summaryLead} · ${durationSec.toFixed(1)}s · ${trimmedVideo.length} clip${trimmedVideo.length === 1 ? '' : 's'}${hasFootage ? '' : ' (tanpa footage)'} · ${captions.length} caption${captions.length === 1 ? '' : 's'} · ${overlays.motionGraphics.length} motion · ${overlays.cartoons.length} cartoon${assetNote}${voiceNote}`;
   return { timeline, summary };
 }
 
@@ -416,7 +438,7 @@ function styleDirection(style: StylePresetSpec): string {
   return style.direction.join('\n');
 }
 
-function agentPrompt(label: string, brief: string, context: { footage: string[]; targetSeconds: number; voiceover?: VoiceOverAsset; style?: StylePresetSpec | null }) {
+function agentPrompt(label: string, brief: string, context: { footage: string[]; targetSeconds: number; voiceover?: VoiceOverAsset; style?: StylePresetSpec | null; rawAssets?: string }) {
   const overlayDirection = label === 'Opsi 1'
     ? [
         'Overlay direction for Opsi 1 (informative, structured, still lively):',
@@ -462,6 +484,7 @@ function agentPrompt(label: string, brief: string, context: { footage: string[];
     ...(context.voiceover
       ? [`Voice-over narration is already generated at ${context.voiceover.src} (${context.voiceover.durationSec.toFixed(1)}s, ${context.voiceover.language}/${context.voiceover.style}). Keep that audio clip in place and time overlays/cartoons to these spoken beats: "${context.voiceover.script}"`]
       : []),
+    ...(context.rawAssets ? [context.rawAssets] : []),
     `User brief: ${brief}`,
   ].join('\n');
 }
@@ -611,12 +634,36 @@ export async function generateOptions(
         `${config.label} · audio ${voiceover.provider} · ${voiceover.durationSec.toFixed(1)}s${voiceover.synthetic ? ' · placeholder (TTS belum dikonfigurasi)' : ''} · ${voiceover.src}`,
       );
     }
+    // Raw assets (SFX, sticker, background plate) are matched to this option's beats and staged in
+    // the project before the timeline is built, so the local builder and the agent see the same files.
+    const rawAssets = await planRawAssets({
+      projectId,
+      brief,
+      fps: base.fps || 30,
+      durationSeconds: voiceover?.durationSec ?? targetSeconds,
+      variant: config.id,
+      pacing: config.pacing,
+      hasFootage: base.tracks.video.length > 0,
+    }).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      warnings.push(`${config.label}: library aset mentah tidak bisa dipakai (${message}).`);
+      return undefined;
+    });
+    if (rawAssets?.used.length) {
+      const staged = [
+        `${rawAssets.sfx.length} SFX`,
+        ...(rawAssets.sticker ? ['1 sticker'] : []),
+        ...(rawAssets.backdrop ? ['1 backdrop'] : []),
+      ].join(' · ');
+      log('assets', config.label, `${config.label} · aset mentah: ${staged} (${rawAssets.used.length} file dari library)`);
+    }
     const local = buildLocalOption(base, transcript, config, {
       prompt: brief,
       skills: input.skills,
       referenceNote: input.referenceNote,
       voiceover,
       targetSeconds,
+      ...(rawAssets ? { rawAssets } : {}),
     });
     let timeline = local.timeline;
     let summary = local.summary;
@@ -643,7 +690,13 @@ export async function generateOptions(
       const result = await runAgentEdit({
         projectId,
         label: config.label,
-        prompt: agentPrompt(config.label, brief, { footage, targetSeconds, voiceover, style: preset }),
+        prompt: agentPrompt(config.label, brief, {
+          footage,
+          targetSeconds,
+          voiceover,
+          style: preset,
+          rawAssets: rawAssets ? rawAssetPromptNote(rawAssets) ?? undefined : undefined,
+        }),
         skills: input.skills.map((skill) => ({ name: skill.name, rule: skill.rule, description: skill.description })),
         referenceNotes: input.referenceNote,
         timeoutMs,

@@ -10,6 +10,7 @@ import {
 import {
   CARTOON_CHARACTER_CATALOG, CARTOON_PRESET_CATALOG, MOTION_GRAPHIC_CATALOG,
 } from '../lib/overlays.js';
+import {findRawAsset,listRawAssets,materializeRawAsset,pickRawAsset,rawAssetLibraryRoot,readAssetManifest} from '../lib/assets.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -35,7 +36,9 @@ const schemas=[
 {name:'generate_captions',description:'Generate caption clips from word-level transcript.',inputSchema:{type:'object',properties:{projectId:{type:'string'},style:{type:'string',enum:['hormozi','minimal']}},required:['projectId','style']}},
 {name:'apply_zoom_effect',description:'Set punch-in scale for a video clip.',inputSchema:{type:'object',properties:{projectId:{type:'string'},clipId:{type:'string'},targetScale:{type:'number'}},required:['projectId','clipId','targetScale']}},
 {name:'add_motion_graphic',description:`Place an animated motion graphic on the motionGraphics track. Presets: ${MOTION_GRAPHIC_CATALOG.map((preset)=>`${preset.value} (${preset.description})`).join('; ')}. Use 2-6 word copy. Vary timing, duration, accent and lane between clips (headlines y 16-34, emphasis y 56-70, top progress bar y 5-10) and never place text below y 74 (caption safe zone). Pass keyframes for a pop/slide/rise entrance so clips do not all enter the same way.`,inputSchema:{type:'object',properties:{projectId:{type:'string'},preset:{type:'string',enum:MOTION_GRAPHIC_PRESETS as unknown as string[]},startSec:{type:'number'},durationSec:{type:'number'},text:{type:'string'},subtext:{type:'string'},accent:{type:'string',description:'Accent/shape colour (hex).'},textColor:{type:'string'},align:{type:'string',enum:['left','center','right']},direction:{type:'string',enum:['left','right','up','down']},progress:{type:'number',description:'Progress 0-1 for the progress preset.'},assetFilename:{type:'string',description:'Optional transparent PNG/SVG in the project assets folder.'},...transformProperties},required:['projectId','preset','startSec','durationSec']}},
-{name:'add_cartoon_animation',description:`Place a layered cartoon animation on the cartoons track. Presets: ${CARTOON_PRESET_CATALOG.map((preset)=>`${preset.value} (${preset.description})`).join('; ')}. Characters: ${CARTOON_CHARACTER_CATALOG.map((character)=>character.value).join(', ')}. Characters blink, squash and sway automatically; pick a pose/expression that matches the beat, keep the character between y 45-62 (above the caption band), and pair it with a popup or effect clip on a different beat instead of repeating the same composition.`,inputSchema:{type:'object',properties:{projectId:{type:'string'},preset:{type:'string',enum:CARTOON_PRESETS as unknown as string[]},startSec:{type:'number'},durationSec:{type:'number'},character:{type:'string',enum:CARTOON_CHARACTERS as unknown as string[]},pose:{type:'string',enum:CARTOON_POSES as unknown as string[]},expression:{type:'string',enum:CARTOON_EXPRESSIONS as unknown as string[]},effect:{type:'string',enum:CARTOON_EFFECTS as unknown as string[]},palette:{type:'string',enum:CARTOON_PALETTES as unknown as string[]},text:{type:'string',description:'Speech bubble / popup text.'},subtext:{type:'string'},speechStartSec:{type:'number',description:'Speech timing relative to the clip start.'},speechEndSec:{type:'number'},assetFilename:{type:'string',description:'Optional transparent PNG/SVG or sprite sheet in assets/.'},spriteColumns:{type:'number'},spriteRows:{type:'number'},spriteFps:{type:'number'},...transformProperties},required:['projectId','preset','startSec','durationSec']}}
+{name:'add_cartoon_animation',description:`Place a layered cartoon animation on the cartoons track. Presets: ${CARTOON_PRESET_CATALOG.map((preset)=>`${preset.value} (${preset.description})`).join('; ')}. Characters: ${CARTOON_CHARACTER_CATALOG.map((character)=>character.value).join(', ')}. Characters blink, squash and sway automatically; pick a pose/expression that matches the beat, keep the character between y 45-62 (above the caption band), and pair it with a popup or effect clip on a different beat instead of repeating the same composition.`,inputSchema:{type:'object',properties:{projectId:{type:'string'},preset:{type:'string',enum:CARTOON_PRESETS as unknown as string[]},startSec:{type:'number'},durationSec:{type:'number'},character:{type:'string',enum:CARTOON_CHARACTERS as unknown as string[]},pose:{type:'string',enum:CARTOON_POSES as unknown as string[]},expression:{type:'string',enum:CARTOON_EXPRESSIONS as unknown as string[]},effect:{type:'string',enum:CARTOON_EFFECTS as unknown as string[]},palette:{type:'string',enum:CARTOON_PALETTES as unknown as string[]},text:{type:'string',description:'Speech bubble / popup text.'},subtext:{type:'string'},speechStartSec:{type:'number',description:'Speech timing relative to the clip start.'},speechEndSec:{type:'number'},assetFilename:{type:'string',description:'Optional transparent PNG/SVG or sprite sheet in assets/.'},spriteColumns:{type:'number'},spriteRows:{type:'number'},spriteFps:{type:'number'},...transformProperties},required:['projectId','preset','startSec','durationSec']}},
+{name:'list_raw_assets',description:'List the local raw asset library (sound FX, transparent stickers, background images). Every entry carries id, file, tags, category, roles and durationSec, so pick an asset by the beat it serves (intro, accent, transition, punchline, ambient, notice, sticker, backdrop). Call this before add_sfx or before referencing a sticker/image so you never invent a path.',inputSchema:{type:'object',properties:{kind:{type:'string',enum:['sfx','overlay','image']},category:{type:'string'},role:{type:'string',enum:['intro','accent','transition','punchline','ambient','notice','sticker','backdrop']},tags:{type:'array',items:{type:'string'},description:'All tags must match.'}},required:[]}},
+{name:'add_sfx',description:'Place a sound effect from the raw asset library on the audio track. Get the id from list_raw_assets. Use at most 3 short hits per option (intro whoosh, beat pop, punchline) at volume 0.3-0.5 so the voice over stays on top; the clip is never allowed to run past the asset length or the timeline end.',inputSchema:{type:'object',properties:{projectId:{type:'string'},assetId:{type:'string',description:'Asset id from list_raw_assets, e.g. sfx-pop.'},role:{type:'string',description:'Used instead of assetId to let the library pick the best asset for a beat (intro, accent, transition, punchline, ambient, notice).'},startSec:{type:'number'},durationSec:{type:'number',description:'Optional; defaults to the measured asset duration and is capped at it.'},volume:{type:'number',description:'Mix level 0-1 (suggested 0.3-0.5 under narration).'}},required:['projectId','startSec']}}
 ];
 
 server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:schemas as any}));
@@ -66,11 +69,24 @@ function keyframes(value:unknown):OverlayKeyframe[]|undefined{
 
 async function assetSrc(projectId:string,filename:unknown){
   if(filename===undefined||filename===null||filename==='')return undefined;
-  const name=String(filename);
-  if(path.basename(name)!==name)throw Error('assetFilename must be a filename in the project assets folder');
-  if(!/\.(png|svg|webp|gif|jpe?g)$/i.test(name))throw Error('assetFilename must be a PNG, SVG, WebP, GIF or JPEG image');
-  await fs.access(path.join(projectDir(projectId),'assets',name));
-  return `assets/${name}`;
+  const name=String(filename).replaceAll('\\','/').replace(/^\/+/,'');
+  // A bare filename still means <project>/assets/<file>; a relative path must stay inside assets/,
+  // so the staged raw assets (`assets/overlays/sticker-star.svg`) can be referenced too.
+  const relative=name.includes('/')?name:`assets/${name}`;
+  if(relative.startsWith('assets/')&&!relative.split('/').some(segment=>segment==='..'||!segment)){
+    const exists=await fs.access(path.join(projectDir(projectId),...relative.split('/'))).then(()=>true,()=>false);
+    if(exists){
+      if(!/\.(png|svg|webp|gif|jpe?g)$/i.test(relative))throw Error('assetFilename must be a PNG, SVG, WebP, GIF or JPEG image');
+      return relative;
+    }
+  }
+  // Not staged yet: resolve it in the raw asset library by id, library path or basename and copy it in.
+  const manifest=await readAssetManifest();
+  const asset=findRawAsset(manifest,name)
+    ??manifest.assets.find(candidate=>candidate.kind!=='sfx'&&(candidate.file===name||candidate.file===relative.replace(/^assets\//,'')))
+    ??manifest.assets.find(candidate=>candidate.kind!=='sfx'&&path.basename(candidate.file)===path.basename(relative));
+  if(!asset)throw Error('assetFilename must be an image inside the project assets folder or the raw asset library');
+  return materializeRawAsset(projectId,asset);
 }
 
 async function cut(t:Timeline,a:number,b:number){
@@ -86,9 +102,26 @@ async function cut(t:Timeline,a:number,b:number){
   t.tracks.cartoons=ripple(t.tracks.cartoons);
 }
 
-server.setRequestHandler(CallToolRequestSchema,async(req)=>{const a=req.params.arguments as any;try{const id=String(a.projectId);const t=await readTimeline(id);let result:unknown;
+server.setRequestHandler(CallToolRequestSchema,async(req)=>{const a=req.params.arguments as any;try{
+// The raw asset library is global, so listing it must work without a project id.
+if(req.params.name==='list_raw_assets'){const manifest=await readAssetManifest();const assets=listRawAssets(manifest,{kind:a.kind,category:text(a.category,40),role:text(a.role,20) as any,tags:Array.isArray(a.tags)?a.tags.map(String):undefined});return {content:[{type:'text',text:JSON.stringify({library:rawAssetLibraryRoot(),count:assets.length,assets})}]};}
+const id=String(a.projectId);const t=await readTimeline(id);let result:unknown;
 switch(req.params.name){
-case'get_project_context':result={timeline:t,transcript:await readTranscript(id),overlayCatalog:{motionGraphics:MOTION_GRAPHIC_CATALOG,cartoons:CARTOON_PRESET_CATALOG,characters:CARTOON_CHARACTER_CATALOG}};break;
+case'get_project_context':result={timeline:t,transcript:await readTranscript(id),overlayCatalog:{motionGraphics:MOTION_GRAPHIC_CATALOG,cartoons:CARTOON_PRESET_CATALOG,characters:CARTOON_CHARACTER_CATALOG},rawAssets:{library:rawAssetLibraryRoot(),assets:listRawAssets(await readAssetManifest()).map(asset=>({id:asset.id,kind:asset.kind,file:asset.file,label:asset.label,tags:asset.tags,roles:asset.roles,durationSec:asset.durationSec}))}};break;
+case'add_sfx':{
+  const manifest=await readAssetManifest();
+  const requested=text(a.assetId,80);
+  const asset=requested?findRawAsset(manifest,requested):pickRawAsset(manifest,{kind:'sfx',role:text(a.role,20) as any||'accent'});
+  if(!asset||asset.kind!=='sfx')throw Error('SFX asset not found; call list_raw_assets with kind "sfx"');
+  const src=await materializeRawAsset(id,asset);
+  const assetFrames=Math.max(1,Math.round(asset.durationSec*t.fps));
+  const requestedFrames=Number.isFinite(Number(a.durationSec))&&Number(a.durationSec)>0?frame(Number(a.durationSec),t):assetFrames;
+  const clip={id:randomUUID(),src,startFrame:frame(clamp(a.startSec,0,100000,0),t),durationInFrames:Math.max(1,Math.min(requestedFrames,assetFrames+Math.round(t.fps*0.25))),volume:clamp(a.volume,0,1,asset.volume??0.4),kind:'sfx' as const};
+  t.tracks.audio.push(clip);
+  await writeTimeline(id,t);
+  result={clip,asset:{id:asset.id,label:asset.label,durationSec:asset.durationSec},count:t.tracks.audio.length};
+  break;
+}
 case'remove_silences':{const tr=await readTranscript(id);const threshold=Number(a.minSilenceSec??.7);for(let i=tr.words.length-1;i>0;i--){const gap=tr.words[i].start-tr.words[i-1].end;if(gap>=threshold)await cut(t,tr.words[i-1].end,tr.words[i].start);}await writeTimeline(id,t);result={removedGaps:true,timeline:t};break;}
 case'cut_video_segment':await cut(t,Number(a.startSec),Number(a.endSec));await writeTimeline(id,t);result=t;break;
 case'insert_broll':{const filename=String(a.assetFilename);if(path.basename(filename)!==filename)throw Error('assetFilename must be a filename in the project assets folder');const abs=path.join(projectDir(id),'assets',filename);await fs.access(abs);t.tracks.broll.push({id:randomUUID(),src:`assets/${filename}`,startFrame:frame(Number(a.startSec),t),durationInFrames:frame(Number(a.durationSec),t),opacity:1});await writeTimeline(id,t);result=t;break;}

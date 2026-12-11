@@ -40,6 +40,7 @@ const TRACK_META: Record<TimelineTrackName, { label: string; color: string }> = 
 const MOTION_LABELS: Record<MotionGraphicPreset, string> = {
   title: 'Title card', hook: 'Hook card', callout: 'Callout badge', kinetic: 'Kinetic text',
   progress: 'Progress bar', highlight: 'Highlight marker', steps: 'Numbered points', wipe: 'Wipe transition', zoom: 'Zoom transition',
+  image: 'Image plate (library)', sticker: 'Sticker (library)',
 };
 const CARTOON_PRESET_LABELS: Record<CartoonPreset, string> = {
   character: 'Character', prop: 'Prop / mascot', effect: 'Comic effect', popup: 'Comic popup',

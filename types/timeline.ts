@@ -39,7 +39,8 @@ export interface OverlayTransform {
   entrance?: OverlayEntrance;
 }
 
-export const MOTION_GRAPHIC_PRESETS = ['title', 'hook', 'callout', 'kinetic', 'progress', 'highlight', 'steps', 'wipe', 'zoom'] as const;
+/** `image` = full-frame still from the raw asset library; `sticker` = positioned transparent SVG/PNG. */
+export const MOTION_GRAPHIC_PRESETS = ['title', 'hook', 'callout', 'kinetic', 'progress', 'highlight', 'steps', 'wipe', 'zoom', 'image', 'sticker'] as const;
 export type MotionGraphicPreset = (typeof MOTION_GRAPHIC_PRESETS)[number];
 export type MotionGraphicAlign = 'left' | 'center' | 'right';
 export type MotionGraphicDirection = 'left' | 'right' | 'up' | 'down';

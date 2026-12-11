@@ -42,6 +42,47 @@ Older projects without these tracks are normalized on read and write (`normalize
 
 Built-in skills **Motion Graphics Director** and **Cartoon Animation Director** are always listed in Prompting / Add Skill and can be toggled per generation. Custom **Add Skill** still works; built-in skills cannot be deleted.
 
+## Raw asset library (SFX, overlay stickers, images)
+
+`assets-library/` at the application root (`RAW_ASSETS_ROOT` overrides it) is a reusable, fully offline library of raw assets plus one `manifest.json` catalog:
+
+```
+assets-library/
+  manifest.json   # id, kind, file, label, category, tags, roles, durationSec, width/height
+  sfx/            # pop, click, whoosh, punchline, ambient, ding (mono 44.1 kHz WAV)
+  overlays/       # transparent SVG stickers (star, badge, arrow, underline, frame)
+  images/         # 1080x1920 PNG background plates
+```
+
+Every entry carries `tags`, `category` and `durationSec` (0 for stills), so the local builder and the AI Director can search by beat instead of guessing a path. `roles` map an asset to the narration beat it serves: `intro`, `accent`, `transition`, `punchline`, `ambient`, `notice`, `sticker`, `backdrop`.
+
+```bash
+npm run assets:init            # generate what is missing + rebuild manifest.json
+npm run assets:init -- --force # regenerate every generated file
+npm run assets:sfx             # only (re)generate the sound effects
+npm run assets:sync            # rescan the folders (hand-added assets) and update the manifest
+npm run assets:list            # print the catalog
+```
+
+**Sound FX generator.** `lib/sfx.ts` synthesises each effect from FFmpeg `lavfi` sources (`sine`, `anoisesrc`) and audio filters (`afade`, `aecho`, `tremolo`, `lowpass`, `amix`) into mono 44.1 kHz WAV: `pop`, `click`, `whoosh`, `punchline` (low thump + noise burst), `ambient` (soft 9s bed) and `ding`. FFmpeg is resolved like the rest of the app (`FFMPEG_BIN` → `PATH` → `/usr/bin/ffmpeg`). On a host without FFmpeg (and whenever a command fails) the same recipes are produced by a deterministic pure-Node synthesiser, so the library is never empty and a generation never depends on the binary.
+
+**How an option uses them.** `planRawAssets()` matches the option's beats against the manifest, stages the chosen files into `<project>/assets/<kind>/` and hands the paths to the builder:
+
+- one intro whoosh at frame 0, a soft ambient bed on reads longer than 8s, one accent around the middle beat, one punchline before the closing CTA and (standard pacing only) a light notice on the point list — every clip is clamped to the scene, so audio never runs past the last frame;
+- one transparent sticker (`sticker` preset) inside the safe zone, and for footage-free options a full-frame `image` plate behind every other layer instead of the flat gradient backdrop.
+
+Timeline clips reference the project-relative copy (`assets/sfx/pop.wav`) exactly like footage and voice over, so `/media/<project>/…` serves them in the Preview and in the MP4 render with the same `?mediaToken=` signing — no extra route and no 401 for the headless renderer.
+
+**Adding a new raw asset.** Drop the file into the matching folder and run `npm run assets:sync`: the entry is created from the filename (WAV duration is read from the header, other audio via ffprobe) and existing metadata is preserved. To control tags/roles, add the manifest entry yourself, then use it from the timeline:
+
+```json
+{ "id": "sfx-riser", "kind": "sfx", "file": "sfx/riser.wav", "label": "Riser",
+  "category": "transition", "tags": ["riser", "build", "transition"],
+  "roles": ["transition", "punchline"], "durationSec": 1.4, "volume": 0.35 }
+```
+
+Stickers and plates are referenced by a clip: `add_motion_graphic` with `preset: "sticker"` (positioned, `x`/`y`/`scale` inside y 14–72) or `preset: "image"` (full-frame) plus `assetFilename: "assets/overlays/sticker-star.svg"`, or the same `src` in the Timeline panel.
+
 ## Style presets (slow long take)
 
 `lib/style-presets.ts` holds the style presets. The **Preset gaya** selector in Prompting sends `stylePreset` with the generation (`auto` is the default and keeps pacing inferred from the brief, skills and reference notes; unknown values fall back to `auto`).
@@ -61,7 +102,9 @@ MCP tools available to Claude Code:
 
 - `add_motion_graphic` — preset, timing, copy, colour, transform, keyframes and optional `assetFilename` in `assets/`.
 - `add_cartoon_animation` — preset, character/pose/expression/effect/palette, speech timing, transform/keyframes, optional transparent PNG/SVG or sprite sheet in `assets/`.
-- `get_project_context` now also returns the overlay preset catalog; `cut_video_segment` ripples the new tracks too.
+- `get_project_context` now also returns the overlay preset catalog and the raw asset library; `cut_video_segment` ripples the new tracks too.
+- `list_raw_assets` — the SFX/sticker/image catalog with `tags`, `category`, `roles` and `durationSec` (filter by `kind`, `role`, `tags`).
+- `add_sfx` — place a library sound effect on the audio track by asset id (or by beat role); the clip is capped at the asset's real length and its mix level stays under the narration.
 
 ## AI Voice Over (TTS)
 

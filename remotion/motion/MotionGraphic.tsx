@@ -37,6 +37,24 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
     );
   }
 
+  // Full-frame still from the raw asset library (footage-free scenes): cover the frame and drift
+  // slowly so the plate reads as a moving background instead of a frozen screenshot.
+  if (clip.preset === 'image') {
+    const driftX = Math.sin(motion.t / 150) * 12;
+    const driftY = Math.cos(motion.t / 190) * 10;
+    const zoom = (0.99 + 0.03 * clamp(motion.t / Math.max(1, clip.durationInFrames), 0, 1)) * motion.scale;
+    return (
+      <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', opacity: motion.opacity, backgroundColor: '#0b0a17' }}>
+        {clip.src ? (
+          <Img
+            src={resolveSrc(clip.src)}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `translate(${driftX}px, ${driftY}px) scale(${zoom})` }}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
   const wrapper: CSSProperties = {
     position: 'absolute',
     left: `${motion.x}%`,
@@ -50,6 +68,29 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
     pointerEvents: 'none',
     ...reveal,
   };
+
+  // Transparent sticker from the raw asset library (SVG/PNG): positioned like any overlay, so x/y keep
+  // it inside the vertical safe zone and the badge never covers the caption band.
+  if (clip.preset === 'sticker') {
+    const visible = clamp(motion.enter, 0, 1);
+    return (
+      <div style={{ ...wrapper, width: 'auto', textAlign: 'center' }}>
+        {clip.src ? (
+          <Img
+            src={resolveSrc(clip.src)}
+            style={{
+              display: 'block',
+              width: unit * 0.3,
+              height: 'auto',
+              objectFit: 'contain',
+              opacity: visible,
+              transform: `translateY(${(1 - visible) * unit * 0.02}px)`,
+            }}
+          />
+        ) : null}
+      </div>
+    );
+  }
 
   // Short, snappy beats: a badge/card lands in ~0.3s so the edit keeps the pacing of the voice over.
   const punch = spring({

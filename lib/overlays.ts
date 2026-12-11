@@ -21,6 +21,8 @@ export const MOTION_GRAPHIC_CATALOG: Array<OverlayPresetInfo<MotionGraphicPreset
   { value: 'steps', label: 'Numbered points', description: 'Stacked 1/2/3 badges that build one beat apart (text: "label | label | label").' },
   { value: 'wipe', label: 'Wipe transition', description: 'Full-frame colour wipe used between beats.' },
   { value: 'zoom', label: 'Zoom transition', description: 'Full-frame zoom/brightness transition.' },
+  { value: 'image', label: 'Backdrop plate', description: 'Full-frame still from the raw asset library, behind every other layer; used for footage-free scenes.' },
+  { value: 'sticker', label: 'Sticker overlay', description: 'Positioned transparent SVG/PNG from the raw asset library (star, badge, arrow, underline, frame).' },
 ];
 
 export const CARTOON_PRESET_CATALOG: Array<OverlayPresetInfo<CartoonPreset>> = [
@@ -53,6 +55,7 @@ export const CARTOON_PALETTE_LABELS: Record<CartoonPalette, string> = {
 export const OVERLAY_AGENT_GUIDE = [
   'Motion graphics and cartoon overlays are timeline tracks, not extra video clips.',
   `Motion graphic presets: ${MOTION_GRAPHIC_CATALOG.map((preset) => `${preset.value} (${preset.description})`).join('; ')}.`,
+  'Raw assets: a local library of sound FX, transparent stickers and background plates is staged in the project `assets/` folder. Call `list_raw_assets` for the exact ids/paths, `add_sfx` for at most 3 short hits (volume 0.3-0.5 under the narration) and `add_motion_graphic` with preset `sticker` or `image` plus `assetFilename` (e.g. assets/overlays/sticker-star.svg). Never stretch an SFX past its real duration.',
   `Cartoon presets: ${CARTOON_PRESET_CATALOG.map((preset) => `${preset.value} (${preset.description})`).join('; ')}.`,
   `Cartoon characters: ${CARTOON_CHARACTER_CATALOG.map((character) => character.value).join(', ')}. Poses: ${CARTOON_POSES.join(', ')}. Expressions: ${CARTOON_EXPRESSIONS.join(', ')}. Effects: ${CARTOON_EFFECTS.join(', ')}. Palettes: ${CARTOON_PALETTES.join(', ')}.`,
   'Layering rules that make the edit feel like modern TikTok/Reels (1080x1920):',
@@ -198,6 +201,11 @@ export type LocalOverlayInput = {
   voiceEndFrame?: number;
   /** On-screen beats taken from the generated voice-over script, so overlays match the narration. */
   narration?: { hook: string; callout: string; emphasis: string; points?: string[]; title?: string; cta?: string };
+  /**
+   * Project-relative raw assets already staged by `planRawAssets`: a background plate for a
+   * footage-free scene and one transparent sticker for the graphic beat.
+   */
+  rawAssets?: { image?: string; sticker?: string };
 };
 
 /** Lanes keep text clear of the bottom caption band (y ≈ 76–96) and of each other. */
@@ -237,6 +245,20 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
   const calloutText = cleanLine(narration?.callout || (energetic ? emphasisText(input.transcript, 'JANGAN SKIP') : 'SIMPAN VIDEO INI'), 40);
   const emphasis = cleanLine(narration?.emphasis || emphasisText(input.transcript, hook), 40);
   const projectLabel = cleanLine(input.timeline.name.replace(/[-_]+/g, ' '), 30);
+
+  // 0. Footage-free scenes open on a real still from the raw asset library instead of only the flat
+  // gradient backdrop. It is pushed first so it renders under every other layer and never covers copy.
+  if (!suppressed && input.sceneFrames && input.rawAssets?.image) {
+    motionGraphics.push(motion('image', { start: 0, duration: durationFrames }, {
+      src: input.rawAssets.image,
+      x: 50,
+      y: 50,
+      scale: 1,
+      rotation: 0,
+      opacity: 1,
+      entrance: 'gentle',
+    }));
+  }
 
   if (!suppressed && durationFrames >= 4 && slow) {
     // Slow long take: a held title card, one highlight per main point (~5 beats/minute), then a soft
@@ -431,6 +453,23 @@ export function buildLocalOverlays(input: LocalOverlayInput): { motionGraphics: 
         }));
       }
     }
+  }
+
+  // A transparent sticker from the raw asset library adds a graphic beat the CSS presets cannot:
+  // it is decorative, so it sits at the edge of the safe zone and never covers the copy lanes.
+  if (!suppressed && input.rawAssets?.sticker && durationFrames >= Math.round(fps * 3)) {
+    const stickerTiming = slow
+      ? { start: Math.max(0, Math.round(durationFrames * 0.08)), duration: Math.min(Math.round(fps * 4), durationFrames) }
+      : place(durationFrames, fps, 0.2, 2.6);
+    motionGraphics.push(motion('sticker', stickerTiming, {
+      src: input.rawAssets.sticker,
+      x: slow ? 20 : 84,
+      y: slow ? 46 : 34,
+      scale: slow ? 0.26 : 0.22,
+      rotation: slow ? 0 : pick([-6, 5], seed),
+      opacity: slow ? 0.9 : 1,
+      entrance: 'gentle',
+    }));
   }
 
   if (!slow && wantsCartoon && seconds >= 2.5) {
