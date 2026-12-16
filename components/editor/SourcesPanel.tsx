@@ -83,13 +83,9 @@ export default function SourcesPanel({
   const disabled = busy || working;
 
   return (
-    <section className="panel p-4">
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.25em] text-violet-400">Langkah 2</p>
-          <h2 className="font-semibold">Upload Mentahan Video</h2>
-          <p className="muted text-xs">Tambahkan file, link URL, folder, atau direktori server. Pilih satu footage lalu proses ke timeline.</p>
-        </div>
+    <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="muted text-xs">Opsional. Tambahkan footage lalu proses ke timeline; tanpa footage video dibuat penuh animasi.</p>
         <button type="button" onClick={onRefresh} className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800">Refresh daftar</button>
       </div>
 
@@ -104,7 +100,7 @@ export default function SourcesPanel({
             key={value}
             type="button"
             onClick={() => setTab(value)}
-            className={`rounded-md px-3 py-1.5 text-xs ${tab === value ? 'bg-violet-600 font-medium' : 'text-slate-400 hover:bg-slate-800'}`}
+            className={`rounded-md px-3 py-1.5 text-xs ${tab === value ? 'bg-blue-600 font-medium' : 'text-slate-400 hover:bg-slate-800'}`}
           >
             {label}
           </button>
@@ -127,7 +123,7 @@ export default function SourcesPanel({
               }}
             />
             <button type="button" onClick={() => fileRef.current?.click()} disabled={disabled} className="rounded-lg bg-slate-700 px-3 py-2 text-xs hover:bg-slate-600 disabled:opacity-50">Pilih file video</button>
-            <span className="muted text-[11px]">Bisa pilih beberapa file sekaligus (MP4, MOV, MKV, WEBM, audio).</span>
+            <span className="muted text-xs">Bisa pilih beberapa file sekaligus (MP4, MOV, MKV, WEBM, audio).</span>
           </div>
         )}
 
@@ -149,7 +145,7 @@ export default function SourcesPanel({
               placeholder="https://contoh.com/video-mentahan.mp4"
               className="min-w-[240px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs"
             />
-            <button type="submit" disabled={disabled || !url.trim()} className="rounded-lg bg-violet-600 px-3 py-2 text-xs disabled:opacity-50">Ambil URL</button>
+            <button type="submit" disabled={disabled || !url.trim()} className="rounded-lg bg-blue-600 px-3 py-2 text-xs disabled:opacity-50">Ambil URL</button>
           </form>
         )}
 
@@ -169,7 +165,7 @@ export default function SourcesPanel({
               }}
             />
             <button type="button" onClick={() => folderRef.current?.click()} disabled={disabled} className="rounded-lg bg-slate-700 px-3 py-2 text-xs hover:bg-slate-600 disabled:opacity-50">Pilih folder lokal</button>
-            <span className="muted text-[11px]">Struktur subfolder dipertahankan saat diunggah.</span>
+            <span className="muted text-xs">Struktur subfolder dipertahankan saat diunggah.</span>
           </div>
         )}
 
@@ -177,7 +173,7 @@ export default function SourcesPanel({
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={pickDirectory} disabled={disabled} className="rounded-lg bg-slate-700 px-3 py-2 text-xs hover:bg-slate-600 disabled:opacity-50">Open Folder Directory</button>
-              <span className="muted text-[11px]">Memakai showDirectoryPicker() di browser Chromium.</span>
+              <span className="muted text-xs">Memakai showDirectoryPicker() di browser Chromium.</span>
             </div>
             <form
               className="flex flex-wrap items-center gap-2"
@@ -196,13 +192,13 @@ export default function SourcesPanel({
                 placeholder="/mnt/footage/mentahan-kamera (path di server)"
                 className="min-w-[240px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs"
               />
-              <button type="submit" disabled={disabled || !directoryPath.trim()} className="rounded-lg bg-violet-600 px-3 py-2 text-xs disabled:opacity-50">Import path manual</button>
+              <button type="submit" disabled={disabled || !directoryPath.trim()} className="rounded-lg bg-blue-600 px-3 py-2 text-xs disabled:opacity-50">Import path manual</button>
             </form>
           </div>
         )}
 
-        {(working || busy) && <p className="mt-2 text-[11px] text-violet-300">Memproses upload… jangan tutup halaman.</p>}
-        {error && <p className="mt-2 rounded border border-red-900 bg-red-950/40 p-2 text-[11px] text-red-300">{error}</p>}
+        {(working || busy) && <p className="mt-2 text-xs text-blue-300">Memproses upload… jangan tutup halaman.</p>}
+        {error && <p className="mt-2 rounded border border-red-900 bg-red-950/40 p-2 text-xs text-red-300">{error}</p>}
       </div>
 
       <div className="mt-4">
@@ -223,24 +219,24 @@ export default function SourcesPanel({
           <ul className="max-h-52 space-y-1 overflow-auto rounded-lg border border-slate-800 bg-slate-950/60 p-2">
             {sources.map((source) => (
               <li key={source.path}>
-                <label className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-slate-800 ${selectedSource === source.path ? 'bg-violet-950/40 ring-1 ring-violet-700' : ''}`}>
+                <label className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-slate-800 ${selectedSource === source.path ? 'bg-blue-950/40 ring-1 ring-blue-700' : ''}`}>
                   <input
                     type="radio"
                     name="source"
                     checked={selectedSource === source.path}
                     onChange={() => onSelectSource(source.path)}
-                    className="accent-violet-500"
+                    className="accent-blue-500"
                   />
                   <span className="flex-1 truncate" title={source.path}>{source.path}</span>
-                  {source.ingested && <span className="rounded bg-emerald-900/70 px-1.5 py-0.5 text-[9px] uppercase text-emerald-300">on timeline</span>}
-                  <span className="muted text-[10px]">{formatBytes(source.size)}</span>
+                  {source.ingested && <span className="rounded bg-emerald-900/70 px-1.5 py-0.5 text-xs uppercase text-emerald-300">on timeline</span>}
+                  <span className="muted text-xs">{formatBytes(source.size)}</span>
                 </label>
               </li>
             ))}
           </ul>
         )}
-        {ingestStatus && <p className="mt-2 rounded border border-slate-700 bg-slate-900 p-2 text-[11px] text-slate-300">{ingestStatus}</p>}
+        {ingestStatus && <p className="mt-2 rounded border border-slate-700 bg-slate-900 p-2 text-xs text-slate-300">{ingestStatus}</p>}
       </div>
-    </section>
+    </div>
   );
 }

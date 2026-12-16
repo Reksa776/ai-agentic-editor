@@ -5,7 +5,6 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import {
   normalizeTimeline,
-  timelineDurationFrames,
   type AudioClip,
   type CaptionClip,
   type CaptionStyle,
@@ -13,6 +12,7 @@ import {
 } from '../types/timeline';
 import { executableSearchPath, resolveExecutable } from './executables';
 import { projectFilePath } from './projects';
+import { buildStoryPlan, type StoryPlan } from './story';
 
 /**
  * AI Voice Over pipeline.
@@ -44,7 +44,12 @@ export type VoiceOverSettings = {
   pace?: VoiceOverPace;
   /** Optional user-written narration. Empty means "let the AI Director write it". */
   script: string;
+  /** Narrator voice asked for by the brief ("narator pria", "female narrator"). */
+  gender?: 'male' | 'female';
 };
+
+/** One narration block placed at its own scene time (scene-timed voice over). */
+export type VoiceOverSegment = { startSec: number; endSec: number; text: string };
 
 export type VoiceOverAsset = {
   /** Project-relative path, e.g. `voiceover/opsi-1-openai-a1b2c3d4e5.mp3`. */
@@ -55,11 +60,16 @@ export type VoiceOverAsset = {
   voice: string;
   script: string;
   durationSec: number;
-  /** `auto` = narration written from the prompt; `manual` = the user's own script. */
-  scriptSource: 'auto' | 'manual';
+  /**
+   * `auto` = the deterministic planner wrote it, `ai` = the LLM wrote it from the brief, `manual` =
+   * the user's own script (typed or written inside the brief).
+   */
+  scriptSource: 'auto' | 'ai' | 'manual';
   /** True when the audio is the generated placeholder instead of real speech. */
   synthetic: boolean;
   warning?: string;
+  /** Scene-timed read: where each narration block actually sits in the audio (silence between). */
+  segments?: VoiceOverSegment[];
 };
 
 export type VoiceOverBeats = {
@@ -98,6 +108,12 @@ export function normalizeVoiceOverSettings(value: unknown): VoiceOverSettings {
  * stale client setting (`language: 'en'`) can never turn an Indonesian brief into an English read.
  */
 const INDONESIAN_MARKERS = /\b(?:yang|dan|atau|dengan|untuk|agar|supaya|dari|pada|dalam|ini|itu|adalah|tidak|bisa|boleh|kamu|kalian|kita|kami|saya|aku|anda|cara|akan|sudah|belum|lebih|paling|juga|karena|kalau|jika|saat|ketika|kenapa|bagaimana|mengapa|tapi|tetapi|namun|jadi|masih|hanya|semua|setiap|tanpa|antara|serta|para|banyak|penting|awal|akhir|buat|bikin|tentang|mengenai|pakai|memakai|sekarang|orang|anak|hari|waktu|hal|poin|contoh|langkah|manfaat|gejala|tips|simpan|ikuti|tonton|pahami|kenali|tangani|hindari|pilih|jangan|di|ke)\b/gi;
+/**
+ * Spoken-register words a short Indonesian script cannot do without ("Halo semuanya, selamat datang").
+ * Without them a three-word Indonesian line scored zero and the language fell back to the English
+ * instructions around it.
+ */
+const INDONESIAN_SPOKEN = /\b(?:halo|hai|semua|semuanya|teman|temen|kalian|selamat|datang|kembali|yuk|ayo|mari|nggak|gak|udah|banget|aja|sih|nih|deh|kok|gimana|gitu|kayak|kaya|emang|memang|cerita|rahasia|gampang|mudah|susah|bikin|pakai|kita|saya|aku|kamu)\b/gi;
 const INDONESIAN_SUFFIX = /\b[a-z]{4,}(?:nya|lah|kah|pun)\b/gi;
 const INDONESIAN_PREFIX = /\b(?:meng|meny|mem|men|ber|ter|peng|peny|pem|pen|per)[a-z]{4,}\b/gi;
 const ENGLISH_MARKERS = /\b(?:the|and|or|with|for|this|that|these|those|is|are|was|were|you|your|we|our|they|their|it|how|why|what|when|where|which|from|to|of|in|on|at|about|can|will|should|must|do|does|did|not|don't|doesn't|tips|step|steps|guide|learn|know|need|make|using|use|save|share|watch|avoid|spot|handle|right)\b/gi;
@@ -106,7 +122,7 @@ const ENGLISH_MARKERS = /\b(?:the|and|or|with|for|this|that|these|those|is|are|w
 export function detectScriptLanguage(text: string): VoiceOverLanguage | null {
   const sample = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}'’-]+/gu, ' ')} `;
   const count = (pattern: RegExp) => (sample.match(pattern) || []).length;
-  const idScore = count(INDONESIAN_MARKERS) + count(INDONESIAN_SUFFIX) + count(INDONESIAN_PREFIX);
+  const idScore = count(INDONESIAN_MARKERS) + count(INDONESIAN_SPOKEN) + count(INDONESIAN_SUFFIX) + count(INDONESIAN_PREFIX);
   const enScore = count(ENGLISH_MARKERS);
   if (idScore >= 2 && idScore >= enScore) return 'id';
   if (enScore >= 2 && enScore >= idScore * 1.5) return 'en';
@@ -114,19 +130,267 @@ export function detectScriptLanguage(text: string): VoiceOverLanguage | null {
 }
 
 /**
- * Spoken language of a generation: a typed script wins, then the brief's own language, then the
- * requested setting (Indonesian by default). An Indonesian brief is always read in Bahasa Indonesia.
+ * A brief that names the spoken language ("… in Bahasa Indonesia", `id-ID`, "… in English") is a
+ * direct instruction, so it outranks whatever language the surrounding prompt is written in.
+ */
+export function detectBriefLanguageHint(text: string): VoiceOverLanguage | null {
+  const indonesian = (text.match(/\b(?:bahasa\s+indonesia|indonesian|id[-_]ID)\b/gi) || []).length;
+  const english = (text.match(/\b(?:bahasa\s+inggris|english|en[-_]US)\b/gi) || []).length;
+  if (indonesian > english) return 'id';
+  if (english > indonesian) return 'en';
+  if (indonesian) return 'id';
+  return null;
+}
+
+/**
+ * Spoken-copy guard.
+ *
+ * A narration comes from one of three places: the user's own text, a script written inside the
+ * brief, or the AI writer (`lib/narration.ts`). All three can carry production noise — a copied
+ * prompt line, a `Naskah:` label, `SCENE 1`, "Buat video 9:16 selama 20 detik", a style note. That is
+ * direction, not speech, so every sentence that reads like an instruction, a field label or meta
+ * commentary about the video/script/prompt is removed *before* it can reach TTS, captions, beats or
+ * on-screen copy.
+ *
+ * The rules are deliberately conservative: real narration (about money, steps, a product…) survives;
+ * only lines that talk about the production itself are dropped.
+ */
+
+/** `Naskah:` / `VO:` / `Narration:` — the label goes, the script keeps its wording. */
+const NARRATION_LABEL = /^[\s*>#_~\-–—•·]*(?:\d{1,2}[.)]\s*)?(?:naskah(?:\s+vo)?|narasi|narration|narasi\s+vo|voice\s*over(?:\s+script)?|vo(?:\s+script)?|spoken\s+script|script)\s*(?:\([^)\n]{0,40}\))?\s*[:：=]\s*/i;
+/** `Topik:` / `Durasi:` / `Gaya:` — a field line is configuration, so the whole line goes. */
+const FIELD_LABEL = /^[\s*>#_~\-–—•·]*(?:\d{1,2}[.)]\s*)?(?:topik|tema|judul|topic|subject|title|brief|prompt|instruksi|instruction|catatan|note|output|hasil|durasi|duration|target|gaya|style|tone|bahasa|language|format|aspect\s+ratio|rasio|ratio|scene|adegan|shot|hook|cta|call\s*to\s+action|caption|subtitle|overlay|b-?roll|footage|musik|music|sfx|audio)\s*(?:\([^)\n]{0,40}\))?\s*[:：]\s*/i;
+/** Talking about the prompt/brief/script itself is never part of the narration. */
+const HARD_META = /\b(?:prompt|brief|instruksi|instruction|naskah|voice[\s-]?over|voiceover|dubbing|tts)\b/i;
+/** Production vocabulary: only a direction verb next to it makes a sentence read as an instruction. */
+const PRODUCTION_NOUN = /\b(?:video|videos?|reels?|tiktok|shorts?|konten|content|motion\s*graphics?|animasi|kartun|cartoons?|narasi|skrip|script|teks|text|kalimat|sentence|caption|subtitle|overlay|hook|cta|call\s+to\s+action|scene|adegan|shot|frame|footage|klip|clip|b-?roll|durasi|detik|menit|seconds?|minutes?|9:16|16:9|1080|1920|vertikal|vertical|landscape|aspect\s+ratio|rasio|warna|palet|palette|gaya|style|tone|bahasa|language|english|indonesian|audio|musik|music|sfx)\b/i;
+const DIRECTION_VERB = /\b(?:gunakan|pakai|pakailah|pastikan|jangan|harus|wajib|tambahkan|sertakan|hasilkan|berikan|tulis|tuliskan|susun|susunkan|buat|buatkan|bikin|bikinkan|rancang|mulai|akhiri|sebutkan|ulangi|ikuti|kembalikan|balas|jawab|sisipkan|letakkan|atur|pilih|pilihlah|tonjolkan|tekankan|masukkan|use|ensure|make\s+sure|do\s+not|don't|never|must|should|include|add|return|respond|answer|output|keep|avoid|start|end|begin|finish|provide|give|reply|highlight|emphasize|write|create|make|generate|produce|place|choose|pick|show|aim|target)\b/i;
+/** A heading such as `SCENE 1 — HOOK` labels a section; it is not spoken copy. */
+const SECTION_HEADING = /^\s*(?:scene|adegan|bab|part|shot|cut|fade\s*(?:in|out)?|intro|outro|title|headline|b-?roll|music|musik|sfx|sound)\b/i;
+
+/** Raw marker counts, so a short phrase with no detector verdict still has a language. */
+function languageMarkerCounts(text: string) {
+  const sample = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}'’-]+/gu, ' ')} `;
+  const count = (pattern: RegExp) => (sample.match(pattern) || []).length;
+  return {
+    id: count(INDONESIAN_MARKERS) + count(INDONESIAN_SPOKEN) + count(INDONESIAN_SUFFIX) + count(INDONESIAN_PREFIX),
+    en: count(ENGLISH_MARKERS),
+  };
+}
+
+/**
+ * Does this phrase read in another language than the narration?
+ *
+ * A confident detector verdict wins; otherwise a phrase with markers of only the other language is
+ * foreign too — that is how a short English line ("Morning coffee for busy people") is kept out of
+ * an Indonesian read. Text with no markers at all (a name, a product) is never treated as foreign.
+ */
+function mismatchesLanguage(text: string, language: VoiceOverLanguage): boolean {
+  const spoken = detectScriptLanguage(text);
+  if (spoken) return spoken !== language;
+  const counts = languageMarkerCounts(text);
+  return language === 'id' ? counts.id === 0 && counts.en >= 1 : counts.en === 0 && counts.id >= 1;
+}
+
+function isForeignSentence(sentence: string, language: VoiceOverLanguage): boolean {
+  if (words(sentence).length < 3) return false;
+  return mismatchesLanguage(sentence, language);
+}
+
+/** True when a sentence is production direction, a label or meta commentary instead of speech. */
+function isDirectionalSentence(sentence: string): boolean {
+  const text = sentence.trim().replace(/^[^\p{L}\p{N}]+/u, '').trim();
+  if (!text || !/[\p{L}\p{N}]/u.test(text)) return true;
+  if (HARD_META.test(text)) return true;
+  if (SECTION_HEADING.test(text) && words(text).length <= 10) return true;
+  if (words(text).length <= 6 && /[A-Z]{3,}/.test(text) && text === text.toUpperCase()) return true;
+  if (PRODUCTION_NOUN.test(text) && DIRECTION_VERB.test(text)) return true;
+  // "Video ini …", "naskah tersebut …": the sentence talks about the asset, not the subject.
+  if (/^(?:video|naskah|narasi|prompt|brief|skrip|script|dokumen|materi)\b/i.test(text) && /\b(?:ini|tersebut)\b/i.test(text)) return true;
+  return false;
+}
+
+/**
+ * Remove everything that must never be read aloud: prompt/instruction sentences, labels, headings,
+ * stage directions, markdown and (optionally) sentences in another language than the read.
+ * Line breaks are preserved so one-sentence-per-line scripts keep their beats.
+ */
+export function sanitizeNarrationScript(
+  text: string,
+  options: { language?: VoiceOverLanguage; dropForeign?: boolean } = {},
+): string {
+  const language = options.language;
+  const dropForeign = options.dropForeign === true;
+  const kept: string[] = [];
+  for (const rawLine of text.replace(/\r/g, '').split('\n')) {
+    let line = rawLine
+      .replace(/^\s{0,3}#{1,6}\s*/, '')
+      .replace(/^\s*(?:[-–—•·*+>]+|\d{1,2}[.)])\s*/, '')
+      // Bracketed stage directions (`[cut to close-up]`) are never spoken.
+      .replace(/\[[^\]]{0,160}\]/g, ' ')
+      .replace(/\(\s*(?:jeda|pause|beat|sfx|musik|music|cut|fade|laughs?|tertawa|no\s+music)\b[^)]*\)/gi, ' ')
+      .replace(/[`*_~]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!line) continue;
+    // A field line (`Topik: …`, `Durasi: 20 detik`) is configuration, not narration.
+    if (FIELD_LABEL.test(line)) continue;
+    // `Narasi: …` keeps its content: the label is formatting.
+    line = line.replace(NARRATION_LABEL, '').trim();
+    if (!line) continue;
+    const speakable = line
+      .split(/(?<=[.!?…])\s+/)
+      .filter((sentence) => !isDirectionalSentence(sentence))
+      .filter((sentence) => !(dropForeign && language && isForeignSentence(sentence, language)))
+      .map((sentence) => sentence.trim())
+      .filter(Boolean);
+    if (!speakable.length) continue;
+    kept.push(speakable.join(' ').trim());
+  }
+  return kept.join('\n').slice(0, MAX_VOICE_SCRIPT_CHARS).trim();
+}
+
+/**
+ * Script labels a brief uses for the spoken text. The script itself is content, even when every
+ * instruction around it is written in another language.
+ */
+const SCRIPT_LABEL = /^[ \t]*(?:naskah(?:[ \t]+vo)?|narasi|narration|script|voice[\s-]?over(?:[ \t]+script)?|vo(?:[ \t]+script)?|spoken[ \t]+script)[ \t]*(?:\([^)\n]{0,40}\))?[ \t]*[:：][ \t]*(.*)$/gim;
+
+/** Drop bullets/numbers/quotes around a script block without touching its wording. */
+function cleanScriptBlock(value: string): string {
+  const lines = value
+    .replace(/\r/g, '')
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .map((line) => line.replace(/^(?:[-*•·>]+|\d{1,2}[.)])\s*/, '').trim())
+    .filter(Boolean);
+  const joined = lines.join(' ')
+    // Separate quoted lines of one narration ("…" "…") read as one block without stray quotes.
+    .replace(/["”]\s+["“]/g, ' ')
+    .replace(/^[\s"“'‘«»]+|[\s"”'’«»]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // A short block without sentence punctuation is a style note ("Narasi: hangat dan santai"), not a
+  // script: only clearly spoken text is accepted, so a direction line can never replace the read.
+  const count = joined.split(/\s+/).filter(Boolean).length;
+  return count >= 6 || (count >= 5 && /[.!?]/.test(joined)) ? joined : '';
+}
+
+/**
+ * The voice-over script that is already written *inside* the brief.
+ *
+ * A prompt can be an English production brief ("Create a 20s vertical video …") that carries the
+ * spoken Indonesian script verbatim under `Narasi:` / `VO:` / `Voice over script:` (or a fenced
+ * block). That script must be spoken as written — never re-planned from the English instructions and
+ * never regenerated in English.
+ */
+export function extractBriefScript(brief: string): string {
+  const blocks: string[] = [];
+  SCRIPT_LABEL.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SCRIPT_LABEL.exec(brief))) {
+    const labelLineEnd = brief.indexOf('\n', match.index);
+    let block = (match[1] || '').trim();
+    let cursor = labelLineEnd === -1 ? brief.length : labelLineEnd + 1;
+    // A script usually continues on the following lines until a blank line or the next brief field.
+    while (cursor < brief.length) {
+      const lineEnd = brief.indexOf('\n', cursor);
+      const line = brief.slice(cursor, lineEnd === -1 ? brief.length : lineEnd).trim();
+      if (!line) {
+        // A quoted line after a blank line is the same narration continuing ("…"\n\n"Ia dikenal…").
+        const rest = brief.slice(lineEnd === -1 ? brief.length : lineEnd + 1);
+        const next = rest.split('\n').find((candidate) => candidate.trim());
+        if (next && /^\s*["“]/.test(next) && lineEnd !== -1) {
+          cursor = lineEnd + 1;
+          continue;
+        }
+        break;
+      }
+      if (/^#{1,6}\s/.test(line)) break;
+      if (/^[\p{L}][\p{L} /&-]{0,28}\s*[:：]/u.test(line)) break;
+      block = `${block} ${line}`.trim();
+      if (lineEnd === -1) break;
+      cursor = lineEnd + 1;
+    }
+    const cleaned = cleanScriptBlock(block);
+    if (cleaned && !blocks.includes(cleaned)) blocks.push(cleaned);
+  }
+  // A scene-by-scene brief carries one `Narasi:` block per scene: together, in order, they are the
+  // script. Keeping only the longest one dropped every other scene (a 90s brief became a 10s read).
+  if (blocks.length >= 2) return blocks.join(' ');
+  // A fenced block is an explicit "read exactly this" marker as well.
+  const fenced = /```[a-z]*[ \t]*\n([\s\S]{12,}?)\n?```/i.exec(brief);
+  if (fenced) {
+    const cleaned = cleanScriptBlock(fenced[1]);
+    if (cleaned) blocks.push(cleaned);
+  }
+  if (!blocks.length) return '';
+  // Several labels can exist ("Narasi: …", "VO: …"): keep the longest block, which is the script.
+  return blocks.sort((a, b) => b.length - a.length)[0];
+}
+
+/** Multi-word quoted spans: a script pasted into the brief without a label still reads as content. */
+function quotedSpans(text: string): string[] {
+  const spans: string[] = [];
+  const patterns = [/["“]([^"“”\n]{12,600})["”]/g, /[‘']([^‘’'\n]{12,600})[’']/g];
+  for (const pattern of patterns) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(text))) spans.push(match[1].trim());
+  }
+  return spans;
+}
+
+/**
+ * Content sample for language detection: the written script first, then quoted copy and the brief's
+ * own list items. English instructions that wrap an Indonesian script never decide the spoken
+ * language on their own.
+ */
+export function briefScriptSample(brief: string): string {
+  return [extractBriefScript(brief), ...quotedSpans(brief), ...briefListItems(brief)]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * Spoken language of a generation.
+ *
+ * Order: a typed/attached script, then a script written inside the brief, then the brief's own
+ * content, then an explicit language instruction, then the requested setting. An English prompt that
+ * carries an Indonesian voice-over script therefore stays `id`, and an Indonesian brief is always
+ * read in Bahasa Indonesia even when a stale client sends `language: 'en'`.
  */
 export function resolveVoiceOverLanguage(
   brief: string,
   requested: VoiceOverLanguage = 'id',
   manualScript = '',
 ): VoiceOverLanguage {
-  if (manualScript.trim()) {
-    const spoken = detectScriptLanguage(manualScript);
+  const typed = manualScript.trim();
+  if (typed) {
+    const spoken = detectScriptLanguage(typed) ?? detectBriefLanguageHint(typed);
     if (spoken) return spoken;
   }
-  return detectScriptLanguage(brief) ?? requested;
+  const sample = briefScriptSample(brief);
+  const sampleLanguage = sample ? detectScriptLanguage(sample) : null;
+  if (sampleLanguage) return sampleLanguage;
+  const briefLanguage = detectScriptLanguage(brief);
+  if (briefLanguage) return briefLanguage;
+  const hint = (sample ? detectBriefLanguageHint(sample) : null) ?? detectBriefLanguageHint(brief);
+  if (hint) return hint;
+  return requested;
+}
+
+/**
+ * Which script a generation actually speaks. A script typed in the editor wins; otherwise a script
+ * already written in the brief is used verbatim (never re-planned, never overwritten); otherwise the
+ * narration is written from the brief.
+ */
+export function resolveVoiceOverScript(brief: string, typedScript = ''): { text: string; source: 'typed' | 'brief' | 'auto' } {
+  const typed = typedScript.trim().slice(0, MAX_VOICE_SCRIPT_CHARS);
+  if (typed) return { text: typed, source: 'typed' };
+  const embedded = extractBriefScript(brief).slice(0, MAX_VOICE_SCRIPT_CHARS);
+  if (embedded) return { text: embedded, source: 'brief' };
+  return { text: '', source: 'auto' };
 }
 
 function words(text: string): string[] {
@@ -144,6 +408,12 @@ const FILLER_WORDS = new Set([
   'dalam', 'di', 'ke', 'saat', 'ketika', 'awal', 'akhir', 'utama', 'kuat', 'menarik', 'jelas', 'singkat', 'padat',
   'cepat', 'santai', 'profesional', 'lucu', 'seru',
   'the', 'and', 'or', 'with', 'for', 'to', 'of', 'in', 'on', 'a', 'an', 'this', 'that', 'is', 'are',
+  // Style/format vocabulary: an all-caps production preamble ("VIDEO 3D YANG SANGAT MENARIK,
+  // RETENSI TINGGI, FILM EDUKASI STORYTELLING") is direction, never a spoken talking point.
+  'viral', 'viralstyle', 'cinematic', 'sinematik', 'epic', 'dramatis', 'retensi', 'penonton', 'edukasi',
+  'storytelling', 'film', 'pendek', 'modern', 'visual', 'kualitas', 'keren', 'estetik', 'estetis', 'mewah',
+  'studio', 'konten', 'editing', 'gaya', 'dipadukan', 'padukan', 'memiliki', 'punya', 'sangat', 'seperti',
+  'sebuah', 'profesional', 'tinggi', 'selanjutnya', 'adegan', 'scene', 'youtube', 'tiktok', 'shorts', '3d',
 ]);
 
 function meaningfulWords(clause: string): number {
@@ -170,13 +440,21 @@ function trimFillers(clause: string): string {
   const parts = words(clause);
   while (parts.length && FILLER_WORDS.has(plainWord(parts[0]))) parts.shift();
   while (parts.length && TRAILING_FILLERS.has(plainWord(parts[parts.length - 1]))) parts.pop();
-  return parts.join(' ').replace(/^[\s"'“”«».,;:]+|[\s"'“”«».,;:]+$/g, '').trim();
+  // Double quotes are typography, not spoken/screen content; keep apostrophes inside words.
+  return parts.join(' ')
+    .replace(/^[\s'.,;:]+|[\s'.,;:]+$/g, '')
+    .replace(/["“”«»]/g, '')
+    .trim();
 }
 
 function splitClauses(text: string): string[] {
-  return text
+  // A comma inside quotes (Slogan "Write Once, Run Anywhere") belongs to the sentence, not to a
+  // clause boundary. Protect it, split, then restore it.
+  const protectedText = text.replace(/"[^"]*"|“[^”]*”|'[^']*'/g, (quoted) => quoted.replace(/,/g, '\u0001'));
+  return protectedText
     .replace(/\s+/g, ' ')
     .split(/(?<=[.!?,;:])\s+|[\n;]+|\s+[-–—]\s+/)
+    .map((clause) => clause.replace(/\u0001/g, ','))
     .map((clause) => trimFillers(clause.replace(/^[\s"'“”«».,;:]+|[\s"'“”«».,;:]+$/g, '').trim()))
     .filter((clause) => words(clause).length >= 2 && meaningfulWords(clause) >= 1);
 }
@@ -186,6 +464,8 @@ function splitClauses(text: string): string[] {
  * like an invented plot instead of the user's actual message.
  */
 const STORY_FRAMING = /\b(?:alkisah|pada\s+zaman\s+dahulu|zaman\s+dahulu|suatu\s+hari|di\s+sebuah\s+(?:desa|kota|negeri|dunia|tempat)|di\s+suatu\s+(?:hari|tempat)|ceritanya|konon|once\s+upon\s+a\s+time|in\s+a\s+world|long\s+ago|bayangkan(?:lah)?|imagine\s+that)\b/gi;
+/** A greeting opens a read but never names its subject. */
+const SCRIPT_GREETING = /^\s*(?:halo|hai|hi|hey|hello|selamat\s+(?:pagi|siang|sore|malam|datang)|apa\s+kabar)\b/i;
 
 /** Strip production instructions from the brief so only the actual topic remains. */
 function narrationSource(brief: string): string {
@@ -267,14 +547,22 @@ function listSeparated(brief: string): string {
   return brief.replace(/[ \t]+(?=\d{1,2}[.)][ \t])/g, '\n');
 }
 
+/**
+ * A comma inside quotes (Slogan "Write Once, Run Anywhere") is part of the point, not a separator,
+ * so the list parser sees it as a protected placeholder and it is restored afterwards.
+ */
+function protectQuotedCommas(text: string): string {
+  return text.replace(/"[^"]*"|“[^”]*”|'[^']*'/g, (quoted) => quoted.replace(/,/g, '\u0001'));
+}
+
 /** Numbered/bulleted points the user listed in the brief ("1. …", "2) …", "- …"). */
 function briefListItems(brief: string): string[] {
   const items: string[] = [];
   LIST_ITEM_PATTERN.lastIndex = 0;
-  const source = listSeparated(brief);
+  const source = protectQuotedCommas(listSeparated(brief));
   let match: RegExpExecArray | null;
   while ((match = LIST_ITEM_PATTERN.exec(source))) {
-    const value = match[1].trim();
+    const value = match[1].replace(/\u0001/g, ',').trim();
     if (value) items.push(value);
   }
   return items;
@@ -282,15 +570,37 @@ function briefListItems(brief: string): string[] {
 
 function withoutListItems(brief: string): string {
   LIST_ITEM_PATTERN.lastIndex = 0;
-  return listSeparated(brief).replace(LIST_ITEM_PATTERN, ' ');
+  return protectQuotedCommas(listSeparated(brief)).replace(LIST_ITEM_PATTERN, ' ').replace(/\u0001/g, ',');
 }
 
 const TOPIC_FIELD = /^[ \t]*(?:topik|tema|judul|topic|subject)[ \t]*[:：][ \t]*(.+)$/im;
-const LABELLED_LINE = /^[ \t]*(?:topik|tema|judul|topic|subject|cta|call\s*to\s*action|ajakan|penutup)[ \t]*[:：].*$/gim;
+const LABELLED_LINE = /^[ \t]*(?:topik|tema|judul|topic|subject|cta|call\s*to\s*action|ajakan|penutup|narasi|narration|voice\s*over|vo)[ \t]*[:：].*$/gim;
+/** Explicit narration lines in a detailed brief are the real spoken beats, not the style preamble. */
+const NARRATION_LINE = /^[ \t]*(?:narasi|narration|voice\s*over|vo)[ \t]*[:：][ \t]*(.+)$/gim;
+function briefNarrationLines(brief: string): string[] {
+  const lines: string[] = [];
+  NARRATION_LINE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = NARRATION_LINE.exec(brief))) {
+    const value = match[1].trim().replace(/^[\s"“'‘]+|[\s"”'’]+$/g, '');
+    if (value) lines.push(value);
+  }
+  return lines;
+}
 
 /** Labelled brief fields ("Topik: …", "CTA: …") are read on their own, never as talking points. */
 function withoutLabelledLines(brief: string): string {
   return brief.replace(LABELLED_LINE, ' ');
+}
+
+/**
+ * Production preamble before a labelled subject ("BUAT VIDEO 3D YANG SANGAT MENARIK …\nJUDUL: …") is
+ * style direction. Dropping it keeps those adjectives out of the narration and the point list.
+ */
+function withoutPreamble(brief: string): string {
+  const label = /^[ \t]*(?:judul|topik|tema|title|topic|subject)[ \t]*[:：]/im;
+  const match = label.exec(brief);
+  return match && match.index > 0 ? brief.slice(match.index) : brief;
 }
 
 /** Topic of the narration: the labelled/quoted subject when the prompt names one, else the first clause. */
@@ -305,8 +615,11 @@ function briefTopic(brief: string, language: VoiceOverLanguage, projectName: str
     const value = cleanPoint(quoted[1]);
     if (meaningfulWords(value) >= 1) return shorten(value, 10);
   }
-  const source = narrationSource(withoutListItems(withoutLabelledLines(brief)));
-  const clause = splitClauses(source)[0];
+  const source = narrationSource(withoutListItems(withoutLabelledLines(withoutPreamble(brief))));
+  const clauses = splitClauses(source);
+  // "Halo teman-teman" is an opener, not the subject: the first clause that is not a greeting names
+  // the topic, so framing lines never read "Sedikit soal halo teman-teman …".
+  const clause = clauses.find((candidate) => !SCRIPT_GREETING.test(candidate)) || clauses[0];
   const value = clause || cleanPoint(projectName) || (language === 'en' ? 'this idea' : 'ide ini');
   return shorten(value, 10);
 }
@@ -323,15 +636,17 @@ function briefPoints(brief: string, topic: string, cta: string | null): string[]
   // item that ends with "… CTA: Simpan video ini" swallows it into the last point.
   const source = cta ? brief.replace(cta, ' ') : brief;
   const candidates = [
+    // A detailed brief usually spells out the narration per scene; those lines are the best points.
+    ...briefNarrationLines(brief).map((line) => cleanPoint(line)),
     ...briefListItems(source).map((item) => cleanPoint(item)),
     // The first free clause is the topic only when no labelled topic exists.
-    ...splitClauses(narrationSource(withoutListItems(withoutLabelledLines(source))))
+    ...splitClauses(narrationSource(withoutListItems(withoutLabelledLines(withoutPreamble(source)))))
       .slice(TOPIC_FIELD.test(source) ? 0 : 1)
       .map((clause) => cleanPoint(clause)),
   ];
   const points: string[] = [];
   for (const candidate of candidates) {
-    if (!candidate || meaningfulWords(candidate) < 1) continue;
+    if (!candidate || meaningfulWords(candidate) < 2) continue;
     if (plainWords(candidate) === topicKey) continue;
     // The CTA is spoken once, as the closing line: never repeat it as a numbered point.
     const candidateKey = contentKey(candidate);
@@ -377,12 +692,6 @@ function spokenSentence(value: string, maxWords = 26): string {
   return endSentence(capitalize(clipped.join(' ').replace(/[.,;:]+$/, '')));
 }
 
-/** "Pertama, …" / "First, …" so a structured read is clear without a filler sentence. */
-function withOrdinal(sentence: string, ordinal: string): string {
-  const body = sentence.replace(/[.!?]+$/, '');
-  return endSentence(`${ordinal}, ${body.charAt(0).toLowerCase()}${body.slice(1)}`);
-}
-
 /**
  * Framing lines for a calm explainer: preview, restatement and transitions. They add spoken depth to
  * two or three short points without inventing facts, which is exactly what the reference style does
@@ -390,49 +699,49 @@ function withOrdinal(sentence: string, ordinal: string): string {
  */
 const NARRATION_DEPTH = {
   id: {
-    preview: (count: string) => `Ada ${count} hal yang perlu kamu perhatikan.`,
+    preview: (count: string) => `Ada ${count} hal yang paling sering ditanya.`,
     echo: [
-      'Poin ini singkat, tapi penting untuk diingat.',
-      'Kalau diingat dari awal, sisanya jadi lebih mudah diikuti.',
-      'Coba perhatikan bagian ini pelan-pelan.',
+      'Poin ini singkat, tapi penting diingat.',
+      'Kalau ini kebaca dari awal, sisanya lebih gampang.',
+      'Coba perhatiin bagian ini pelan-pelan.',
     ],
-    bridge: ['Sekarang, lanjut ke poin berikutnya.', 'Lalu, ada satu hal lagi.'],
+    bridge: ['Lanjut.', 'Satu lagi.'],
     recapLead: 'Jadi,',
     recapJoin: 'lalu',
     recapLast: 'dan',
-    // The reference's turn before the CTA ("Hal kecil seperti ini bisa berpengaruh besar").
-    consequence: 'Hal kecil seperti ini bisa berpengaruh besar.',
-    softClose: 'Semoga membantu, ya.',
+    // The turn before the CTA ("Hal kecil kayak gini bisa ngaruh besar").
+    consequence: 'Hal kecil kayak gini bisa ngaruh besar.',
+    softClose: 'Semoga kepakai, ya.',
     // A brief with no points still needs a read: these lines frame the topic without adding a claim.
     topic: [
-      'Kita bahas pelan-pelan, dari hal yang paling dasar.',
-      'Nama ini mungkin sudah pernah kamu dengar.',
-      'Yang penting, pahami dulu intinya sebelum lanjut.',
-      'Tidak perlu terburu-buru, simak satu per satu.',
-      'Kalau dasarnya sudah jelas, sisanya lebih mudah diikuti.',
-      'Coba ingat lagi saat kamu membutuhkannya nanti.',
+      'Kita mulai dari yang paling dasar.',
+      'Mungkin nama ini udah sering kamu dengar.',
+      'Intinya dulu, detailnya nanti.',
+      'Nggak perlu buru-buru, satu per satu.',
+      'Kalau dasarnya jelas, sisanya lebih gampang.',
+      'Ingat lagi saat kamu butuh nanti.',
     ],
   },
   en: {
-    preview: (count: string) => `There are ${count} things worth knowing.`,
+    preview: (count: string) => `There are ${count} things people ask most.`,
     echo: [
-      'It is a short point, but an important one.',
-      'Remember it early and the rest is easier to follow.',
-      'Take a moment with this one.',
+      'Short point, but worth remembering.',
+      'Get this early and the rest is easier.',
+      'Take this one slowly.',
     ],
-    bridge: ['Now, on to the next point.', 'Then, there is one more thing.'],
+    bridge: ['Next.', 'One more.'],
     recapLead: 'So,',
     recapJoin: 'then',
     recapLast: 'and',
-    consequence: 'Small details like this can make a big difference.',
-    softClose: 'Hope this helps.',
+    consequence: 'Small things like this add up.',
+    softClose: 'Hope that helps.',
     topic: [
-      "Let's take it slowly, starting from the basics.",
-      'You may have heard this name before.',
-      'What matters is understanding the idea before moving on.',
-      'No need to rush, take it one step at a time.',
-      'Once the basics are clear, the rest is easier to follow.',
-      'Keep it in mind for the next time you need it.',
+      'Start with the basics.',
+      "You've probably heard this name before.",
+      'The idea first, details later.',
+      'No rush, one thing at a time.',
+      'Once the basics land, the rest follows.',
+      'Keep it in mind for next time.',
     ],
   },
 } as const;
@@ -453,8 +762,38 @@ const DEPTH_LINE = new RegExp(
     'ada\\s+(?:satu|dua|tiga|empat)\\s+hal',
     'there\\s+(?:are|is)\\s+\\w+\\s+things',
     '^ini\\s+yang\\s+perlu\\s+kamu\\s+tahu\\s+soal',
+    '^ini\\s+yang\\s+paling\\s+ngaruh\\s+soal',
+    '^soal\\s+.+,\\s+ini\\s+yang\\s+sering\\s+kelewat',
+    '^sedikit\\s+soal\\s+.+\\s+yang\\s+jarang',
+    '^kalau\\s+soal\\s+.+,\\s+ini\\s+yang\\s+perlu',
+    '^kenapa\\s+.+\\s+sering\\s+bikin\\s+bingung',
+    '^apa\\s+yang\\s+sebenarnya\\s+penting',
     '^langsung\\s+ke\\s+poinnya',
     '^kita\\s+bahas\\s+.+\\s+secara\\s+ringkas',
+    '^ini\\s+yang\\s+paling\\s+ngaruh\\s+di\\s+praktiknya',
+    '^ini\\s+yang\\s+bikin\\s+hasilnya\\s+beda',
+    '^coba\\s+ingat\\s+bagian\\s+ini',
+    '^lanjut\\.?$',
+    '^satu\\s+lagi\\.?$',
+    '^berikutnya,',
+    '^langkah\\s+pakai',
+    '^[\\p{L} ]+,\\s+kita\\s+urut\\s+dari\\s+awal',
+    '^(?:satu|dua|tiga|empat|lima|enam)\\s+poin,',
+    '^(?:two|three|four|five)\\s+points,',
+    '^nah,\\s+di\\s+sini',
+    '^ini\\s+bagian\\s+yang\\s+paling\\s+ngaruh',
+    '^dari\\s+sini\\s+semuanya',
+    '^ini\\s+kuncinya',
+    '^the\\s+part\\s+about\\s+.+\\s+that\\s+actually\\s+matters',
+    '^most\\s+people\\s+get\\s+.+\\s+wrong',
+    '^a\\s+quick\\s+take\\s+on',
+    "^here's\\s+the\\s+bit\\s+about",
+    '^why\\s+does\\s+.+\\s+trip\\s+people\\s+up',
+    '^what\\s+actually\\s+matters\\s+about',
+    '^this\\s+is\\s+the\\s+part\\s+that',
+    "^and\\s+here's\\s+where",
+    '^next\\.?$',
+    '^one\\s+more\\.?$',
     '^here\\s+is\\s+what\\s+you\\s+need\\s+to\\s+know',
     '^straight\\s+to\\s+the\\s+point',
     "^let's\\s+go\\s+over\\s+.+\\s+briefly",
@@ -471,12 +810,6 @@ export function isNarrationDepthLine(sentence: string): boolean {
   return DEPTH_LINE.test(sentence.trim());
 }
 
-function countWord(count: number, language: VoiceOverLanguage): string {
-  const id = ['satu', 'dua', 'tiga', 'empat'];
-  const en = ['one', 'two', 'three', 'four'];
-  return (language === 'id' ? id : en)[Math.max(0, Math.min(3, count - 1))];
-}
-
 /**
  * Deterministic "AI auto-director" narration written from the prompt itself.
  *
@@ -487,6 +820,100 @@ function countWord(count: number, language: VoiceOverLanguage): string {
  *
  * Opsi 1 reads as a structured explanation (ordered points), Opsi 2 as a direct, punchy read.
  */
+/**
+ * Plan the narration *and* expose its beats, so overlays/SFX can be timed to the same sentences.
+ *
+ * The arc comes from the prompt's own shape (see `detectStoryShape`): numbered points stay a list,
+ * how-to prompts stay steps, history prompts get a turn, and a one-idea brief gets a single-idea
+ * arc. A typed script is used verbatim but is still split into beats for placement.
+ */
+/**
+ * Does this phrase sound like it is written in the read's language?
+ *
+ * A language the detector cannot decide stays accepted; only a clear mismatch is rejected, which is
+ * what keeps English prompt lines out of an Indonesian narration.
+ */
+function speaksLanguage(value: string, language: VoiceOverLanguage): boolean {
+  return !mismatchesLanguage(value, language);
+}
+
+export function planStoryForOption(
+  brief: string,
+  settings: VoiceOverSettings,
+  variant: VoiceOverVariant,
+  durationSec: number,
+  projectName = '',
+): StoryPlan {
+  // A written script (typed, taken from the brief or authored by the AI writer) is spoken verbatim,
+  // but never with its production labels or instruction lines attached.
+  const manual = sanitizeNarrationScript(settings.script.slice(0, MAX_VOICE_SCRIPT_CHARS), {
+    language: settings.language,
+  });
+  if (manual) {
+    // A written script uses its own line breaks as beats (a one-line-per-sentence brief is common);
+    // numbering and bullets are formatting, not spoken words.
+    const sentences = manual
+      .split(/\n+|(?<=[.!?])\s+/)
+      .map((sentence) => sentence.trim().replace(/^(?:[-*•·>]+|\d{1,2}[.)])\s*/, '').trim())
+      .filter(Boolean);
+    const beats = sentences.map((sentence, index) => ({
+      id: `manual-${index}`,
+      kind: index === 0 ? 'hook' as const : index === sentences.length - 1 && sentences.length > 1 ? 'cta' as const : 'point' as const,
+      label: shorten(sentence.replace(/[.!?]+$/, ''), 6),
+      spoken: sentence,
+      priority: 0,
+    }));
+    return {
+      shape: 'single-idea',
+      language: settings.language,
+      variant,
+      // The written script names the subject; the wrapping instructions may be in another language.
+      topic: briefTopic(manual, settings.language, projectName),
+      points: beats.filter((beat) => beat.kind === 'point').map((beat) => beat.label),
+      beats,
+      script: manual,
+    };
+  }
+
+  const calm = settings.pace === 'calm';
+  // A script written inside the brief is the content source: English production instructions that
+  // wrap it must never become the narration's topic or talking points.
+  const content = extractBriefScript(brief) || brief;
+  const rawTopic = briefTopic(content, settings.language, projectName);
+  // The brief may be written in another language than the read (an English prompt for an Indonesian
+  // voice over): a topic/point in the wrong language is dropped instead of being read out.
+  const topic = speaksLanguage(rawTopic, settings.language)
+    ? rawTopic
+    : cleanPoint(projectName) || (settings.language === 'en' ? 'this idea' : 'ide ini');
+  const cta = briefCta(content) ?? briefCta(brief);
+  const points = briefPoints(content, topic, cta)
+    .filter((point) => speaksLanguage(point, settings.language))
+    .map((point) => spokenSentence(point, calm ? 14 : 26))
+    .map((sentence) => sentence.replace(/[.!?]+$/, '').trim())
+    .filter(Boolean);
+  const fallbackStatement = points.length ? '' : spokenSentence(cleanPoint(withoutListItems(content)), calm ? 20 : 30);
+  const statement = speaksLanguage(fallbackStatement, settings.language) ? fallbackStatement : '';
+  const storyPoints = points.length ? points : statement ? [statement] : [];
+
+  const plan = buildStoryPlan({
+    brief,
+    language: settings.language,
+    variant,
+    topic: points.length || !statement ? topic : shorten(statement, 8),
+    points: storyPoints,
+    cta,
+    durationSec,
+    calm,
+    projectName,
+  });
+  // A one-statement brief is spoken as that statement; the generic opener would only repeat it.
+  if (!points.length && statement) {
+    const beats = plan.beats.filter((beat) => beat.kind !== 'context');
+    return { ...plan, beats, script: beats.map((beat) => beat.spoken).join(' ') };
+  }
+  return plan;
+}
+
 export function planVoiceOverScript(
   brief: string,
   settings: VoiceOverSettings,
@@ -494,109 +921,7 @@ export function planVoiceOverScript(
   durationSec: number,
   projectName = '',
 ): string {
-  // An explicit user script is used verbatim; the hard cap is a safety net for the TTS payload.
-  const manual = settings.script.trim();
-  if (manual) return manual.slice(0, MAX_VOICE_SCRIPT_CHARS);
-
-  // Soft budget: the scene grows to the real narration length, so the user's points are never cut
-  // just to hit the target duration. Only a genuinely long read is trimmed.
-  const calm = settings.pace === 'calm';
-  // A calm read needs fewer words per second (and shorter clauses) so the pauses stay audible. The
-  // budget is the target, not a ceiling: a two-line brief must still fill a 38s explainer.
-  // Calm rates are measured, not guessed: edge-tts id-ID at -6% reads ~1.5 words/s once sentence
-  // pauses are included (72 words -> 48s), English ~2.1. `generateOptions` re-plans once against the
-  // real audio length if a provider still lands far from the target.
-  const calmWordsPerSecond = settings.language === 'id' ? CALM_WORDS_PER_SECOND.id : CALM_WORDS_PER_SECOND.en;
-  const budgetWords = Math.max(14, Math.min(500, Math.round(durationSec * (calm ? calmWordsPerSecond : WORDS_PER_SECOND * 1.5))));
-  const id = settings.language === 'id';
-  const topic = briefTopic(brief, settings.language, projectName);
-  const cta = briefCta(brief);
-  const points = briefPoints(brief, topic, cta);
-  const formal = settings.style === 'formal';
-
-  // No list points and no CTA means the brief is one statement: speak that statement itself instead
-  // of framing the topic and then repeating it in a second sentence.
-  const statement = points.length ? '' : spokenSentence(cleanPoint(withoutListItems(brief)), calm ? 20 : 30);
-  const lead = !points.length && !cta && statement
-    ? statement
-    : variant === 'opsi-2'
-      ? (id ? `Langsung ke poinnya: ${topic}.` : `Straight to the point: ${topic}.`)
-      : formal
-        ? (id ? `Kita bahas ${topic} secara ringkas.` : `Let's go over ${topic} briefly.`)
-        : (id ? `Ini yang perlu kamu tahu soal ${topic}.` : `Here is what you need to know about ${topic}.`);
-
-  const ordinals = id ? ['Pertama', 'Kedua', 'Ketiga', 'Keempat'] : ['First', 'Second', 'Third', 'Fourth'];
-  const body = points
-    .map((point, index) => {
-      const sentence = spokenSentence(point, calm ? 14 : 26);
-      if (!sentence) return '';
-      // A structured read (opsi 1) benefits from ordering; opsi 2 stays short and direct.
-      return variant === 'opsi-1' && points.length > 1
-        ? withOrdinal(sentence, ordinals[index] || ordinals[ordinals.length - 1])
-        : sentence;
-    })
-    .filter(Boolean);
-
-  // The prompt's own CTA is spoken verbatim; no generic "follow now" is ever appended.
-  // A labelled CTA the noise filter would gut ("Simpan video ini" -> "Simpan") is spoken as written.
-  // A short CTA is the user's own line, spoken verbatim: the noise filter would drop words like
-  // "video" ("Simpan video ini untuk nanti" must not become "Simpan ini untuk nanti").
-  const closing = cta
-    ? (words(cta).length <= 12 ? endSentence(capitalize(cta)) : spokenSentence(cta, calm ? 16 : 22))
-    : '';
-
-  // Fill the spoken budget with structure around the points (hook question, preview, one
-  // restatement per point, transitions, a recap and a consequence line) so a calm explainer reaches
-  // its target length instead of ending after two short lines. Only framing is added: the user's own
-  // points and CTA are never rewritten, and they are always kept — framing only uses the words left.
-  const depth = id ? NARRATION_DEPTH.id : NARRATION_DEPTH.en;
-  const lower = (value: string) => `${value.charAt(0).toLowerCase()}${value.slice(1)}`;
-  const hookQuestion = points.length && topic ? `${capitalize(topic).replace(/[.,;:!?]+$/, '')}?` : '';
-  const preview = points.length >= 2 ? depth.preview(countWord(points.length, settings.language)) : '';
-  const recapPoints = points.length >= 2
-    ? points
-        .map((point) => spokenSentence(point, calm ? 10 : 20).replace(/[.!?]+$/, ''))
-        .filter(Boolean)
-    : [];
-  const recap = recapPoints.length
-    ? endSentence(`${depth.recapLead} ${recapPoints
-        .map((point, index) => (index === 0 ? lower(point) : `${index === recapPoints.length - 1 && index > 1 ? depth.recapLast : depth.recapJoin} ${lower(point)}`))
-        .join(', ')}`)
-    : '';
-
-  type Line = { text: string; priority: number };
-  // Reading order; `priority` decides which framing survives a tight budget (0 = always kept).
-  const lines: Line[] = [];
-  const push = (text: string, priority: number) => {
-    if (text) lines.push({ text, priority });
-  };
-  // The question hook is the calm style's opening (reference: "Butter suhu ruang?").
-  if (calm) push(hookQuestion, 2);
-  push(lead, 0);
-  push(preview, 1);
-  if (!body.length) depth.topic.forEach((line, index) => push(line, 3 + index));
-  body.forEach((sentence, index) => {
-    push(sentence, 0);
-    push(depth.echo[index % depth.echo.length], 3 + index);
-    if (index < body.length - 1) push(depth.bridge[index % depth.bridge.length], 6 + index);
-  });
-  push(recap, 2);
-  if (calm) push(depth.consequence, 9);
-  if (closing) push(closing, 0);
-  else if (calm) push(depth.softClose, 10);
-
-  const keep = new Set<Line>(lines.filter((line) => line.priority === 0));
-  let used = [...keep].reduce((sum, line) => sum + words(line.text).length, 0);
-  // Framing is added by priority while it fits; a calm read may run ~8% over so the tail is not silent.
-  const ceiling = Math.round(budgetWords * (calm ? 1.08 : 1));
-  for (const line of [...lines].filter((item) => item.priority > 0).sort((x, y) => x.priority - y.priority)) {
-    const count = words(line.text).length;
-    if (used >= budgetWords) break;
-    if (used + count > ceiling) continue;
-    keep.add(line);
-    used += count;
-  }
-  return lines.filter((line) => keep.has(line)).map((line) => line.text).join(' ');
+  return planStoryForOption(brief, settings, variant, durationSec, projectName).script;
 }
 
 /** A closing call to action is not a "poin" beat, so it is kept off the point markers. */
@@ -625,14 +950,16 @@ export function scriptBeats(script: string, brief = ''): VoiceOverBeats {
     .flatMap((sentence) => splitClauses(sentence))
     .map((sentence) => sentence.replace(/[.!?]+$/, '').replace(stripOrdinal, '').trim())
     .filter(Boolean);
-  const content = sentences.slice(1);
+  // Framing/recap lines are already filtered above, so every remaining sentence is real content.
+  // Keeping sentence 0 as well is what makes the numbered points (and the hook) cover the whole
+  // brief instead of silently dropping the first main point.
   const beat = (index: number, maxWords: number, fallback: string) =>
-    shorten(content[index] || sentences[index] || sentences[0] || script, maxWords) || fallback;
+    shorten(sentences[index] || sentences[0] || script, maxWords) || fallback;
   const hook = beat(0, 7, 'MULAI DI SINI');
   const callout = beat(1, 5, hook);
   const emphasis = beat(2, 6, hook);
   // Short numbered labels (max 3) so an overlay can show "1 … 2 … 3" on the beat.
-  const points = content
+  const points = sentences
     .slice(0, 3)
     .map((sentence) => shorten(sentence, 5).replace(/…$/, '').trim())
     .filter(Boolean);
@@ -865,7 +1192,27 @@ function edgeVoice(settings: VoiceOverSettings, variant: VoiceOverVariant): stri
   return defaultVoice('edge', settings, variant);
 }
 
+/** Voices per gender for providers with fixed catalogues; the brief's narrator wins over defaults. */
+const GENDER_VOICES: Record<'male' | 'female', { edge: Record<VoiceOverLanguage, string>; gemini: string; openai: string }> = {
+  male: { edge: { id: 'id-ID-ArdiNeural', en: 'en-US-GuyNeural' }, gemini: 'Charon', openai: 'onyx' },
+  female: { edge: { id: 'id-ID-GadisNeural', en: 'en-US-AriaNeural' }, gemini: 'Kore', openai: 'nova' },
+};
+
+/** "narator pria dengan suara deep" → male; "narator wanita" → female; otherwise undefined. */
+export function briefNarratorGender(brief: string): 'male' | 'female' | undefined {
+  const text = brief.toLowerCase();
+  if (/\b(?:narator|narrator|pengisi suara|suara|voice(?:\s*over)?|vo)\b[^.\n]{0,30}\b(?:pria|laki-laki|laki|cowok|male|man|bapak)\b/.test(text)) return 'male';
+  if (/\b(?:narator|narrator|pengisi suara|suara|voice(?:\s*over)?|vo)\b[^.\n]{0,30}\b(?:wanita|perempuan|cewek|female|woman|ibu)\b/.test(text)) return 'female';
+  return undefined;
+}
+
 function voiceFor(provider: VoiceOverProvider, settings: VoiceOverSettings, variant: VoiceOverVariant): string {
+  if (settings.gender) {
+    const voices = GENDER_VOICES[settings.gender];
+    if (provider === 'edge') return voices.edge[settings.language];
+    if (provider === 'gemini') return voices.gemini;
+    if (provider === 'openai') return voices.openai;
+  }
   const override = process.env.TTS_VOICE?.trim();
   const usable = override && voiceFitsLanguage(override, settings.language) ? override : undefined;
   if (provider === 'edge') return edgeVoice(settings, variant);
@@ -1370,17 +1717,27 @@ export async function synthesizeVoiceOver(
   script: string,
   settings: VoiceOverSettings,
   budgetSeconds: number,
+  scriptSource: 'auto' | 'ai' | 'manual' = settings.script.trim() ? 'manual' : 'auto',
 ): Promise<VoiceOverAsset> {
   const { provider, warning: providerWarning } = await resolveProvider();
   const warnings: string[] = providerWarning ? [providerWarning] : [];
   const rate = rateFor(settings, variant);
 
+  // Last line of defence before TTS: whatever path wrote this script, a prompt line, a field label
+  // or a meta sentence must never be read aloud. If nothing speakable is left, a neutral closing
+  // line is spoken instead of the instructions.
+  const speakable = sanitizeNarrationScript(script, { language: settings.language });
+  const spoken = speakable || (settings.language === 'id' ? 'Terima kasih sudah menonton.' : 'Thanks for watching.');
+  if (!speakable) {
+    warnings.push('Naskah Voice Over kosong setelah filter instruksi; memakai kalimat penutup netral, bukan teks prompt.');
+  }
+
   const synthesizeWith = async (candidate: VoiceOverProvider, candidateVoice: string): Promise<AudioResult> => {
-    if (candidate === 'gemini') return geminiTts(script, candidateVoice, settings, rate);
-    if (candidate === 'edge') return edgeTts(script, candidateVoice, rate);
-    if (candidate === 'openai') return openAiTts(script, candidateVoice, settings);
-    if (candidate === 'elevenlabs') return elevenLabsTts(script, candidateVoice);
-    if (candidate === 'local') return localTts(script, candidateVoice, settings);
+    if (candidate === 'gemini') return geminiTts(spoken, candidateVoice, settings, rate);
+    if (candidate === 'edge') return edgeTts(spoken, candidateVoice, rate);
+    if (candidate === 'openai') return openAiTts(spoken, candidateVoice, settings);
+    if (candidate === 'elevenlabs') return elevenLabsTts(spoken, candidateVoice);
+    if (candidate === 'local') return localTts(spoken, candidateVoice, settings);
     throw new Error('placeholder bukan provider TTS');
   };
 
@@ -1418,16 +1775,16 @@ export async function synthesizeVoiceOver(
   if (!audio) {
     usedProvider = 'placeholder';
     synthetic = true;
-    const placeholderSeconds = Math.min(Math.max(1.2, budgetSeconds), Math.max(1.2, estimateSeconds(script)));
+    const placeholderSeconds = Math.min(Math.max(1.2, budgetSeconds), Math.max(1.2, estimateSeconds(spoken)));
     audio = { buffer: placeholderWav(placeholderSeconds), ext: 'wav' };
     warnings.push('Voice Over memakai audio placeholder.');
   }
 
   // Prefer the length parsed from the real file, then the provider's own measurement.
   const parsed = audioDurationSeconds(audio.buffer, audio.ext) ?? audio.durationSec ?? null;
-  const durationSec = Math.min(300, Math.max(0.5, parsed ?? estimateSeconds(script)));
+  const durationSec = Math.min(300, Math.max(0.5, parsed ?? estimateSeconds(spoken)));
   const hash = createHash('sha1')
-    .update(`${script}|${voice}|${settings.style}|${settings.language}|${usedProvider}`)
+    .update(`${spoken}|${voice}|${settings.style}|${settings.language}|${usedProvider}`)
     .digest('hex')
     .slice(0, 10);
   const src = `voiceover/${variant}-${usedProvider}-${hash}.${audio.ext}`;
@@ -1441,9 +1798,9 @@ export async function synthesizeVoiceOver(
     language: settings.language,
     style: settings.style,
     voice,
-    script,
+    script: spoken,
     durationSec,
-    scriptSource: settings.script.trim() ? 'manual' : 'auto',
+    scriptSource,
     synthetic,
     ...(warnings.length ? { warning: warnings.join(' ') } : {}),
   };
@@ -1466,6 +1823,27 @@ export function voiceOverAudioClip(asset: VoiceOverAsset, fps: number): AudioCli
  *
  * Footage-free options are also clamped to the real narration length (+ a short tail), so an agent
  * that planned a 15s scene cannot leave 5s of silent overlays after the voice over ends.
+ */
+/** Copy that is only style direction ("3D menarik, retensi tinggi, film edukasi") is not content. */
+export function isStyleOnlyCopy(value: string): boolean {
+  const cleaned = cleanPoint(value.replace(/\s*\|\s*/g, ' '));
+  return !cleaned || meaningfulWords(cleaned) < 1;
+}
+
+/** Text-only presets render nothing without real copy; an image plate needs a real src. */
+const TEXT_ONLY_PRESETS = new Set(['title', 'hook', 'callout', 'kinetic', 'highlight', 'steps']);
+function isRenderableMotionGraphic(clip: { preset?: string; text?: string; src?: string }): boolean {
+  if (clip.preset === 'image' && !clip.src) return false;
+  if (!clip.preset || !TEXT_ONLY_PRESETS.has(clip.preset)) return true;
+  if (!clip.text?.trim()) return false;
+  // An agent can echo the brief's style preamble; never render that as an on-screen beat.
+  return !isStyleOnlyCopy(clip.text);
+}
+
+/**
+ * Keep the visuals running to the end: an agent edit that only placed layers in the first seconds
+ * leaves the rest of the video static. Repeat the existing beat pattern over the uncovered tail
+ * (fresh ids, clamped duration) instead of stretching one layer across the whole scene.
  */
 export function attachVoiceOverToTimeline(timeline: Timeline, asset: VoiceOverAsset): Timeline {
   const fps = timeline.fps || 30;
@@ -1490,50 +1868,166 @@ export function attachVoiceOverToTimeline(timeline: Timeline, asset: VoiceOverAs
     ...clampList(timeline.tracks.audio.filter((clip) => clip.kind !== 'voiceover')),
     voiceOverAudioClip(asset, fps),
   ];
-  const motionGraphics = clampList(timeline.tracks.motionGraphics);
-  const cartoons = clampList(timeline.tracks.cartoons);
-  const captions = timeline.tracks.captions.length
-    ? clampList(timeline.tracks.captions)
-    : captionClipsForScript(asset.script, frames / fps, fps, 'minimal', 5);
+  const motionGraphics = clampList(timeline.tracks.motionGraphics.filter(isRenderableMotionGraphic));
+  // Cartoon speech/popups from the agent can also echo the brief's style preamble; strip it, and a
+  // popup with no real copy simply disappears.
+  const cartoons = clampList(timeline.tracks.cartoons).flatMap((clip) => {
+    const text = clip.text && !isStyleOnlyCopy(clip.text) ? clip.text : undefined;
+    const subtext = clip.subtext && !isStyleOnlyCopy(clip.subtext) ? clip.subtext : undefined;
+    if (clip.preset === 'popup' && !text) return [];
+    return [{ ...clip, text, subtext }];
+  });
+  // Captions are the spoken words, so they must be in the narration's language. When an AI Director
+  // wrote them from an English brief over an Indonesian read (or wrote none at all) they are rebuilt
+  // from the script; the agent's own style and chunk size survive when its captions match the read.
+  const agentCaptions = timeline.tracks.captions;
+  const captionsMatchNarration = agentCaptions.length > 0
+    && detectScriptLanguage(agentCaptions.map((clip) => clip.text).join(' ')) === asset.language;
+  const wordsPerCaption = agentCaptions.length
+    ? Math.min(5, Math.max(2, Math.round(
+      agentCaptions.reduce((sum, clip) => sum + clip.text.split(/\s+/).filter(Boolean).length, 0) / agentCaptions.length,
+    )))
+    : 4;
+  const captionStyle = agentCaptions[0]?.style ?? 'minimal';
+  // A scene-timed read has silence between lines: each line's captions sit on that line only.
+  const captions = asset.segments?.length
+    ? asset.segments.flatMap((segment) => captionClipsForScript(segment.text, segment.endSec - segment.startSec, fps, captionStyle, wordsPerCaption)
+      .map((clip) => ({ ...clip, startFrame: clip.startFrame + Math.round(segment.startSec * fps) })))
+    : captionsMatchNarration
+      ? clampList(agentCaptions)
+      : captionClipsForScript(asset.script, frames / fps, fps, captionStyle, wordsPerCaption);
   const tracks = { ...timeline.tracks, audio, motionGraphics, cartoons, captions };
 
-  const covered = [...motionGraphics, ...cartoons].reduce((end, clip) => Math.max(end, clip.startFrame + clip.durationInFrames), 0);
-  // Footage-free scenes follow the narration exactly. With footage, only extend when the voice over
-  // is longer than the edited timeline; a long video must never stretch a short overlay.
-  const targetFrames = hasFootage ? frames : sceneFrames;
-  const needsCoverage = hasFootage
-    ? timelineDurationFrames({ tracks }) < frames
-    : covered < sceneFrames;
-  if (needsCoverage) {
-    const anchor = [...motionGraphics, ...cartoons]
-      .sort((a, b) => (b.startFrame + b.durationInFrames) - (a.startFrame + a.durationInFrames))[0];
-    if (anchor) {
-      anchor.durationInFrames = Math.max(anchor.durationInFrames, targetFrames - anchor.startFrame);
-    } else {
-      // Footage-free timelines need one layer spanning the narration, otherwise the composition
-      // collapses to the audio clip and shows an empty frame.
-      // Top of the frame: the bottom band belongs to captions, so burn-in bars stay clear of it.
-      motionGraphics.push({
-        id: randomUUID(),
-        kind: 'motion-graphic',
-        preset: 'progress',
-        startFrame: 0,
-        durationInFrames: targetFrames,
-        x: 50,
-        y: 8,
-        scale: 0.9,
-        rotation: 0,
-        opacity: 1,
-        easing: 'easeOut',
-        speed: 1,
-        text: 'VOICE OVER',
-        accent: '#c4b5fd',
-        align: 'center',
-        direction: 'right',
-        progress: 1,
-      });
+  // The timeline is never padded with duplicated layers or a default progress bar: the narration's
+  // own audio clip already defines the composition length, and the animated scene backdrop fills the
+  // gaps, so Claude's composed edit reaches the render exactly as it was built.
+  return normalizeTimeline(
+    { ...timeline, tracks: { ...tracks, motionGraphics, cartoons, captions } },
+    timeline.projectId,
+  );
+}
+
+const TIMESTAMP_RANGE = /\(?\s*(\d{1,2}):(\d{2})\s*(?:[–—-]|to|s\/d|sampai)\s*(\d{1,2}):(\d{2})\s*\)?/g;
+
+/**
+ * Scene-by-scene narration with timestamps ("SCENE 2 — … (00:12–00:25) … Narasi: "…"").
+ *
+ * Returns one segment per `Narasi:` block, timed by the closest timestamp range written before it,
+ * only when every block has one (otherwise the brief is not a timed script and the plain read is
+ * used). Times are the brief's own; the caller scales them to the real target.
+ */
+export function extractBriefScenes(brief: string): VoiceOverSegment[] {
+  const ranges: Array<{ index: number; start: number; end: number }> = [];
+  TIMESTAMP_RANGE.lastIndex = 0;
+  let range: RegExpExecArray | null;
+  while ((range = TIMESTAMP_RANGE.exec(brief))) {
+    const start = Number(range[1]) * 60 + Number(range[2]);
+    const end = Number(range[3]) * 60 + Number(range[4]);
+    if (end > start) ranges.push({ index: range.index, start, end });
+  }
+  if (ranges.length < 2) return [];
+
+  const segments: VoiceOverSegment[] = [];
+  SCRIPT_LABEL.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SCRIPT_LABEL.exec(brief))) {
+    const labelLineEnd = brief.indexOf('\n', match.index);
+    let block = (match[1] || '').trim();
+    let cursor = labelLineEnd === -1 ? brief.length : labelLineEnd + 1;
+    while (cursor < brief.length) {
+      const lineEnd = brief.indexOf('\n', cursor);
+      const line = brief.slice(cursor, lineEnd === -1 ? brief.length : lineEnd).trim();
+      if (!line) {
+        // A quoted line after a blank line is the same narration continuing ("…"\n\n"Ia dikenal…").
+        const rest = brief.slice(lineEnd === -1 ? brief.length : lineEnd + 1);
+        const next = rest.split('\n').find((candidate) => candidate.trim());
+        if (next && /^\s*["“]/.test(next) && lineEnd !== -1) {
+          cursor = lineEnd + 1;
+          continue;
+        }
+        break;
+      }
+      if (/^#{1,6}\s/.test(line)) break;
+      if (/^[\p{L}][\p{L} /&-]{0,28}\s*[:：]/u.test(line)) break;
+      block = `${block} ${line}`.trim();
+      if (lineEnd === -1) break;
+      cursor = lineEnd + 1;
     }
+    const text = cleanScriptBlock(block);
+    if (!text) continue;
+    const owner = [...ranges].reverse().find((candidate) => candidate.index < match!.index);
+    if (!owner) return [];
+    if (segments.some((segment) => segment.startSec === owner.start)) {
+      // Two narration blocks in one scene: they are read back to back.
+      const existing = segments.find((segment) => segment.startSec === owner.start)!;
+      existing.text = `${existing.text} ${text}`;
+      continue;
+    }
+    segments.push({ startSec: owner.start, endSec: owner.end, text });
+  }
+  return segments.length >= 2 ? segments.sort((a, b) => a.startSec - b.startSec) : [];
+}
+
+/**
+ * Scene-timed voice over: each scene's narration is synthesized on its own and placed at that
+ * scene's start (scaled to `targetSeconds`), with silence between them, in one audio file. A 90s
+ * brief with seven short narration lines becomes a 90s read instead of 40s of back-to-back speech.
+ * A line that runs past the next scene's start pushes the following lines later instead of overlapping.
+ */
+export async function synthesizeSceneTimedVoiceOver(
+  projectId: string,
+  variant: VoiceOverVariant,
+  scenes: VoiceOverSegment[],
+  settings: VoiceOverSettings,
+  targetSeconds: number,
+): Promise<VoiceOverAsset> {
+  const briefEnd = Math.max(...scenes.map((scene) => scene.endSec));
+  const scale = briefEnd > 0 ? targetSeconds / briefEnd : 1;
+  const parts: VoiceOverAsset[] = [];
+  for (const scene of scenes) {
+    parts.push(await synthesizeVoiceOver(projectId, variant, scene.text, { ...settings, script: scene.text }, Math.max(2, (scene.endSec - scene.startSec) * scale), 'manual'));
+  }
+  if (parts.some((part) => part.synthetic)) {
+    // No real TTS: a single placeholder of the full read is simpler and keeps timing honest.
+    const joined = scenes.map((scene) => scene.text).join(' ');
+    return synthesizeVoiceOver(projectId, variant, joined, { ...settings, script: joined }, targetSeconds, 'manual');
   }
 
-  return normalizeTimeline({ ...timeline, tracks: { ...tracks, captions } }, timeline.projectId);
+  const segments: VoiceOverSegment[] = [];
+  let cursor = 0;
+  scenes.forEach((scene, index) => {
+    // A short lead-in after the scene cut lets the picture land before the narrator speaks.
+    const scheduled = scene.startSec * scale + (index === 0 ? 0.4 : 0.8);
+    const startSec = Math.max(scheduled, cursor + (index === 0 ? 0 : 0.5));
+    const endSec = startSec + parts[index].durationSec;
+    segments.push({ startSec: Math.round(startSec * 100) / 100, endSec: Math.round(endSec * 100) / 100, text: scene.text });
+    cursor = endSec;
+  });
+  const durationSec = Math.min(300, Math.max(targetSeconds, cursor + 1.5));
+
+  const ffmpeg = await resolveExecutable('ffmpeg', process.env.FFMPEG_BIN, { searchPath: await executableSearchPath() });
+  const inputs = parts.flatMap((part) => ['-i', projectFilePath(projectId, part.src)]);
+  const delays = segments.map((segment, index) => {
+    const ms = Math.round(segment.startSec * 1000);
+    return `[${index}:a]aresample=44100,aformat=channel_layouts=stereo,adelay=${ms}|${ms}[a${index}]`;
+  });
+  const filter = `${delays.join(';')};${segments.map((_, index) => `[a${index}]`).join('')}amix=inputs=${segments.length}:normalize=0:duration=longest,apad=whole_dur=${durationSec.toFixed(2)},atrim=0:${durationSec.toFixed(2)}[out]`;
+  const hash = createHash('sha1').update(`${segments.map((segment) => `${segment.startSec}:${segment.text}`).join('|')}|${parts[0].voice}`).digest('hex').slice(0, 10);
+  const src = `voiceover/${variant}-scenes-${hash}.mp3`;
+  await runProcess(ffmpeg, ['-y', ...inputs, '-filter_complex', filter, '-map', '[out]', '-c:a', 'libmp3lame', '-b:a', '160k', projectFilePath(projectId, src)], 120_000);
+
+  const warnings = [...new Set(parts.map((part) => part.warning).filter((value): value is string => Boolean(value)))];
+  return {
+    src,
+    provider: parts[0].provider,
+    language: settings.language,
+    style: settings.style,
+    voice: parts[0].voice,
+    script: segments.map((segment) => segment.text).join(' '),
+    durationSec,
+    scriptSource: 'manual',
+    synthetic: false,
+    ...(warnings.length ? { warning: warnings.join(' ') } : {}),
+    segments,
+  };
 }

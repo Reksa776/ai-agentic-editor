@@ -1,0 +1,1858 @@
+[
+{
+"file": "efek-suara/whoosh-pendek-gelap-01.wav",
+"nama": "whoosh-pendek-gelap-01",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"pendek",
+"gelap"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/whoosh-pendek-gelap-02.wav",
+"nama": "whoosh-pendek-gelap-02",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"pendek",
+"gelap"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/whoosh-pendek-gelap-03.wav",
+"nama": "whoosh-pendek-gelap-03",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"pendek",
+"gelap"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/whoosh-pendek-terang-01.wav",
+"nama": "whoosh-pendek-terang-01",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"pendek",
+"terang"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/whoosh-pendek-terang-02.wav",
+"nama": "whoosh-pendek-terang-02",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"pendek",
+"terang"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/whoosh-pendek-terang-03.wav",
+"nama": "whoosh-pendek-terang-03",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"pendek",
+"terang"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/whoosh-sedang-gelap-01.wav",
+"nama": "whoosh-sedang-gelap-01",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"sedang",
+"gelap"
+],
+"detik": 0.7
+},
+{
+"file": "efek-suara/whoosh-sedang-gelap-02.wav",
+"nama": "whoosh-sedang-gelap-02",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"sedang",
+"gelap"
+],
+"detik": 0.7
+},
+{
+"file": "efek-suara/whoosh-sedang-gelap-03.wav",
+"nama": "whoosh-sedang-gelap-03",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"sedang",
+"gelap"
+],
+"detik": 0.7
+},
+{
+"file": "efek-suara/whoosh-sedang-terang-01.wav",
+"nama": "whoosh-sedang-terang-01",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"sedang",
+"terang"
+],
+"detik": 0.7
+},
+{
+"file": "efek-suara/whoosh-sedang-terang-02.wav",
+"nama": "whoosh-sedang-terang-02",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"sedang",
+"terang"
+],
+"detik": 0.7
+},
+{
+"file": "efek-suara/whoosh-sedang-terang-03.wav",
+"nama": "whoosh-sedang-terang-03",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"sedang",
+"terang"
+],
+"detik": 0.7
+},
+{
+"file": "efek-suara/whoosh-panjang-gelap-01.wav",
+"nama": "whoosh-panjang-gelap-01",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"panjang",
+"gelap"
+],
+"detik": 1.2
+},
+{
+"file": "efek-suara/whoosh-panjang-gelap-02.wav",
+"nama": "whoosh-panjang-gelap-02",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"panjang",
+"gelap"
+],
+"detik": 1.2
+},
+{
+"file": "efek-suara/whoosh-panjang-gelap-03.wav",
+"nama": "whoosh-panjang-gelap-03",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"panjang",
+"gelap"
+],
+"detik": 1.2
+},
+{
+"file": "efek-suara/whoosh-panjang-terang-01.wav",
+"nama": "whoosh-panjang-terang-01",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"panjang",
+"terang"
+],
+"detik": 1.2
+},
+{
+"file": "efek-suara/whoosh-panjang-terang-02.wav",
+"nama": "whoosh-panjang-terang-02",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"panjang",
+"terang"
+],
+"detik": 1.2
+},
+{
+"file": "efek-suara/whoosh-panjang-terang-03.wav",
+"nama": "whoosh-panjang-terang-03",
+"kata": [
+"whoosh",
+"transisi",
+"ganti adegan",
+"panjang",
+"terang"
+],
+"detik": 1.2
+},
+{
+"file": "efek-suara/swipe-01.wav",
+"nama": "swipe-01",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.13
+},
+{
+"file": "efek-suara/swipe-02.wav",
+"nama": "swipe-02",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.18
+},
+{
+"file": "efek-suara/swipe-03.wav",
+"nama": "swipe-03",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.25
+},
+{
+"file": "efek-suara/swipe-04.wav",
+"nama": "swipe-04",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.16
+},
+{
+"file": "efek-suara/swipe-05.wav",
+"nama": "swipe-05",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.18
+},
+{
+"file": "efek-suara/swipe-06.wav",
+"nama": "swipe-06",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.19
+},
+{
+"file": "efek-suara/swipe-07.wav",
+"nama": "swipe-07",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.13
+},
+{
+"file": "efek-suara/swipe-08.wav",
+"nama": "swipe-08",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.21
+},
+{
+"file": "efek-suara/swipe-09.wav",
+"nama": "swipe-09",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.25
+},
+{
+"file": "efek-suara/swipe-10.wav",
+"nama": "swipe-10",
+"kata": [
+"swipe",
+"geser",
+"teks masuk",
+"cepat"
+],
+"detik": 0.14
+},
+{
+"file": "efek-suara/riser-1dtk-01.wav",
+"nama": "riser-1dtk-01",
+"kata": [
+"riser",
+"naik",
+"tegang",
+"sebelum reveal",
+"1 detik"
+],
+"detik": 1.0
+},
+{
+"file": "efek-suara/riser-1dtk-02.wav",
+"nama": "riser-1dtk-02",
+"kata": [
+"riser",
+"naik",
+"tegang",
+"sebelum reveal",
+"1 detik"
+],
+"detik": 1.0
+},
+{
+"file": "efek-suara/riser-1dtk-03.wav",
+"nama": "riser-1dtk-03",
+"kata": [
+"riser",
+"naik",
+"tegang",
+"sebelum reveal",
+"1 detik"
+],
+"detik": 1.0
+},
+{
+"file": "efek-suara/riser-2dtk-01.wav",
+"nama": "riser-2dtk-01",
+"kata": [
+"riser",
+"naik",
+"tegang",
+"sebelum reveal",
+"2 detik"
+],
+"detik": 2.0
+},
+{
+"file": "efek-suara/riser-2dtk-02.wav",
+"nama": "riser-2dtk-02",
+"kata": [
+"riser",
+"naik",
+"tegang",
+"sebelum reveal",
+"2 detik"
+],
+"detik": 2.0
+},
+{
+"file": "efek-suara/riser-2dtk-03.wav",
+"nama": "riser-2dtk-03",
+"kata": [
+"riser",
+"naik",
+"tegang",
+"sebelum reveal",
+"2 detik"
+],
+"detik": 2.0
+},
+{
+"file": "efek-suara/riser-3dtk-01.wav",
+"nama": "riser-3dtk-01",
+"kata": [
+"riser",
+"naik",
+"tegang",
+"sebelum reveal",
+"3 detik"
+],
+"detik": 3.0
+},
+{
+"file": "efek-suara/riser-3dtk-02.wav",
+"nama": "riser-3dtk-02",
+"kata": [
+"riser",
+"naik",
+"tegang",
+"sebelum reveal",
+"3 detik"
+],
+"detik": 3.0
+},
+{
+"file": "efek-suara/riser-3dtk-03.wav",
+"nama": "riser-3dtk-03",
+"kata": [
+"riser",
+"naik",
+"tegang",
+"sebelum reveal",
+"3 detik"
+],
+"detik": 3.0
+},
+{
+"file": "efek-suara/downlifter-01.wav",
+"nama": "downlifter-01",
+"kata": [
+"downlifter",
+"turun",
+"abis klimaks"
+],
+"detik": 1.29
+},
+{
+"file": "efek-suara/downlifter-02.wav",
+"nama": "downlifter-02",
+"kata": [
+"downlifter",
+"turun",
+"abis klimaks"
+],
+"detik": 1.37
+},
+{
+"file": "efek-suara/downlifter-03.wav",
+"nama": "downlifter-03",
+"kata": [
+"downlifter",
+"turun",
+"abis klimaks"
+],
+"detik": 0.67
+},
+{
+"file": "efek-suara/downlifter-04.wav",
+"nama": "downlifter-04",
+"kata": [
+"downlifter",
+"turun",
+"abis klimaks"
+],
+"detik": 0.69
+},
+{
+"file": "efek-suara/downlifter-05.wav",
+"nama": "downlifter-05",
+"kata": [
+"downlifter",
+"turun",
+"abis klimaks"
+],
+"detik": 0.94
+},
+{
+"file": "efek-suara/downlifter-06.wav",
+"nama": "downlifter-06",
+"kata": [
+"downlifter",
+"turun",
+"abis klimaks"
+],
+"detik": 0.63
+},
+{
+"file": "efek-suara/pop-01.wav",
+"nama": "pop-01",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-02.wav",
+"nama": "pop-02",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-03.wav",
+"nama": "pop-03",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-04.wav",
+"nama": "pop-04",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-05.wav",
+"nama": "pop-05",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-06.wav",
+"nama": "pop-06",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-07.wav",
+"nama": "pop-07",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-08.wav",
+"nama": "pop-08",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-09.wav",
+"nama": "pop-09",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-10.wav",
+"nama": "pop-10",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-11.wav",
+"nama": "pop-11",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/pop-12.wav",
+"nama": "pop-12",
+"kata": [
+"pop",
+"stiker muncul",
+"teks muncul"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/bubble-01.wav",
+"nama": "bubble-01",
+"kata": [
+"bubble",
+"gelembung",
+"lucu"
+],
+"detik": 0.18
+},
+{
+"file": "efek-suara/bubble-02.wav",
+"nama": "bubble-02",
+"kata": [
+"bubble",
+"gelembung",
+"lucu"
+],
+"detik": 0.18
+},
+{
+"file": "efek-suara/bubble-03.wav",
+"nama": "bubble-03",
+"kata": [
+"bubble",
+"gelembung",
+"lucu"
+],
+"detik": 0.18
+},
+{
+"file": "efek-suara/bubble-04.wav",
+"nama": "bubble-04",
+"kata": [
+"bubble",
+"gelembung",
+"lucu"
+],
+"detik": 0.18
+},
+{
+"file": "efek-suara/bubble-05.wav",
+"nama": "bubble-05",
+"kata": [
+"bubble",
+"gelembung",
+"lucu"
+],
+"detik": 0.18
+},
+{
+"file": "efek-suara/bubble-06.wav",
+"nama": "bubble-06",
+"kata": [
+"bubble",
+"gelembung",
+"lucu"
+],
+"detik": 0.18
+},
+{
+"file": "efek-suara/klik-01.wav",
+"nama": "klik-01",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-02.wav",
+"nama": "klik-02",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-03.wav",
+"nama": "klik-03",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-04.wav",
+"nama": "klik-04",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-05.wav",
+"nama": "klik-05",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-06.wav",
+"nama": "klik-06",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-07.wav",
+"nama": "klik-07",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-08.wav",
+"nama": "klik-08",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-09.wav",
+"nama": "klik-09",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-10.wav",
+"nama": "klik-10",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-11.wav",
+"nama": "klik-11",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/klik-12.wav",
+"nama": "klik-12",
+"kata": [
+"klik",
+"tombol",
+"UI"
+],
+"detik": 0.05
+},
+{
+"file": "efek-suara/tap-01.wav",
+"nama": "tap-01",
+"kata": [
+"tap",
+"tik",
+"ketukan"
+],
+"detik": 0.08
+},
+{
+"file": "efek-suara/tap-02.wav",
+"nama": "tap-02",
+"kata": [
+"tap",
+"tik",
+"ketukan"
+],
+"detik": 0.08
+},
+{
+"file": "efek-suara/tap-03.wav",
+"nama": "tap-03",
+"kata": [
+"tap",
+"tik",
+"ketukan"
+],
+"detik": 0.08
+},
+{
+"file": "efek-suara/tap-04.wav",
+"nama": "tap-04",
+"kata": [
+"tap",
+"tik",
+"ketukan"
+],
+"detik": 0.08
+},
+{
+"file": "efek-suara/tap-05.wav",
+"nama": "tap-05",
+"kata": [
+"tap",
+"tik",
+"ketukan"
+],
+"detik": 0.08
+},
+{
+"file": "efek-suara/tap-06.wav",
+"nama": "tap-06",
+"kata": [
+"tap",
+"tik",
+"ketukan"
+],
+"detik": 0.08
+},
+{
+"file": "efek-suara/tap-07.wav",
+"nama": "tap-07",
+"kata": [
+"tap",
+"tik",
+"ketukan"
+],
+"detik": 0.08
+},
+{
+"file": "efek-suara/tap-08.wav",
+"nama": "tap-08",
+"kata": [
+"tap",
+"tik",
+"ketukan"
+],
+"detik": 0.08
+},
+{
+"file": "efek-suara/ding-01.wav",
+"nama": "ding-01",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/ding-02.wav",
+"nama": "ding-02",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/ding-03.wav",
+"nama": "ding-03",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/ding-04.wav",
+"nama": "ding-04",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/ding-05.wav",
+"nama": "ding-05",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/ding-06.wav",
+"nama": "ding-06",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/ding-07.wav",
+"nama": "ding-07",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/ding-08.wav",
+"nama": "ding-08",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/ding-09.wav",
+"nama": "ding-09",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/ding-10.wav",
+"nama": "ding-10",
+"kata": [
+"ding",
+"bel",
+"notif",
+"kata kunci"
+],
+"detik": 2.4
+},
+{
+"file": "efek-suara/notif-01.wav",
+"nama": "notif-01",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/notif-02.wav",
+"nama": "notif-02",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/notif-03.wav",
+"nama": "notif-03",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/notif-04.wav",
+"nama": "notif-04",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/notif-05.wav",
+"nama": "notif-05",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/notif-06.wav",
+"nama": "notif-06",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/notif-07.wav",
+"nama": "notif-07",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/notif-08.wav",
+"nama": "notif-08",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/notif-09.wav",
+"nama": "notif-09",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/notif-10.wav",
+"nama": "notif-10",
+"kata": [
+"notif",
+"pesan masuk",
+"chat"
+],
+"detik": 1.22
+},
+{
+"file": "efek-suara/sukses-01.wav",
+"nama": "sukses-01",
+"kata": [
+"sukses",
+"berhasil",
+"benar",
+"centang"
+],
+"detik": 1.47
+},
+{
+"file": "efek-suara/sukses-02.wav",
+"nama": "sukses-02",
+"kata": [
+"sukses",
+"berhasil",
+"benar",
+"centang"
+],
+"detik": 1.47
+},
+{
+"file": "efek-suara/sukses-03.wav",
+"nama": "sukses-03",
+"kata": [
+"sukses",
+"berhasil",
+"benar",
+"centang"
+],
+"detik": 1.47
+},
+{
+"file": "efek-suara/sukses-04.wav",
+"nama": "sukses-04",
+"kata": [
+"sukses",
+"berhasil",
+"benar",
+"centang"
+],
+"detik": 1.47
+},
+{
+"file": "efek-suara/sukses-05.wav",
+"nama": "sukses-05",
+"kata": [
+"sukses",
+"berhasil",
+"benar",
+"centang"
+],
+"detik": 1.47
+},
+{
+"file": "efek-suara/sukses-06.wav",
+"nama": "sukses-06",
+"kata": [
+"sukses",
+"berhasil",
+"benar",
+"centang"
+],
+"detik": 1.47
+},
+{
+"file": "efek-suara/gagal-01.wav",
+"nama": "gagal-01",
+"kata": [
+"gagal",
+"salah",
+"buzz"
+],
+"detik": 0.6
+},
+{
+"file": "efek-suara/gagal-02.wav",
+"nama": "gagal-02",
+"kata": [
+"gagal",
+"salah",
+"buzz"
+],
+"detik": 0.6
+},
+{
+"file": "efek-suara/gagal-03.wav",
+"nama": "gagal-03",
+"kata": [
+"gagal",
+"salah",
+"buzz"
+],
+"detik": 0.6
+},
+{
+"file": "efek-suara/gagal-04.wav",
+"nama": "gagal-04",
+"kata": [
+"gagal",
+"salah",
+"buzz"
+],
+"detik": 0.6
+},
+{
+"file": "efek-suara/impact-01.wav",
+"nama": "impact-01",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/impact-02.wav",
+"nama": "impact-02",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/impact-03.wav",
+"nama": "impact-03",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/impact-04.wav",
+"nama": "impact-04",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/impact-05.wav",
+"nama": "impact-05",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/impact-06.wav",
+"nama": "impact-06",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/impact-07.wav",
+"nama": "impact-07",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/impact-08.wav",
+"nama": "impact-08",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/impact-09.wav",
+"nama": "impact-09",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/impact-10.wav",
+"nama": "impact-10",
+"kata": [
+"impact",
+"hit",
+"boom",
+"penekanan"
+],
+"detik": 1.8
+},
+{
+"file": "efek-suara/sub-drop-01.wav",
+"nama": "sub-drop-01",
+"kata": [
+"sub drop",
+"bass",
+"dramatis"
+],
+"detik": 1.5
+},
+{
+"file": "efek-suara/sub-drop-02.wav",
+"nama": "sub-drop-02",
+"kata": [
+"sub drop",
+"bass",
+"dramatis"
+],
+"detik": 1.5
+},
+{
+"file": "efek-suara/sub-drop-03.wav",
+"nama": "sub-drop-03",
+"kata": [
+"sub drop",
+"bass",
+"dramatis"
+],
+"detik": 1.5
+},
+{
+"file": "efek-suara/sub-drop-04.wav",
+"nama": "sub-drop-04",
+"kata": [
+"sub drop",
+"bass",
+"dramatis"
+],
+"detik": 1.5
+},
+{
+"file": "efek-suara/kamera-01.wav",
+"nama": "kamera-01",
+"kata": [
+"kamera",
+"jepret",
+"foto",
+"screenshot"
+],
+"detik": 0.14
+},
+{
+"file": "efek-suara/kamera-02.wav",
+"nama": "kamera-02",
+"kata": [
+"kamera",
+"jepret",
+"foto",
+"screenshot"
+],
+"detik": 0.1
+},
+{
+"file": "efek-suara/kamera-03.wav",
+"nama": "kamera-03",
+"kata": [
+"kamera",
+"jepret",
+"foto",
+"screenshot"
+],
+"detik": 0.11
+},
+{
+"file": "efek-suara/kamera-04.wav",
+"nama": "kamera-04",
+"kata": [
+"kamera",
+"jepret",
+"foto",
+"screenshot"
+],
+"detik": 0.12
+},
+{
+"file": "efek-suara/ketik-06x.wav",
+"nama": "ketik-06x",
+"kata": [
+"ketik",
+"keyboard",
+"ngetik",
+"teks muncul"
+],
+"detik": 0.42
+},
+{
+"file": "efek-suara/ketik-12x.wav",
+"nama": "ketik-12x",
+"kata": [
+"ketik",
+"keyboard",
+"ngetik",
+"teks muncul"
+],
+"detik": 1.19
+},
+{
+"file": "efek-suara/ketik-20x.wav",
+"nama": "ketik-20x",
+"kata": [
+"ketik",
+"keyboard",
+"ngetik",
+"teks muncul"
+],
+"detik": 2.2
+},
+{
+"file": "efek-suara/ketik-30x.wav",
+"nama": "ketik-30x",
+"kata": [
+"ketik",
+"keyboard",
+"ngetik",
+"teks muncul"
+],
+"detik": 2.68
+},
+{
+"file": "efek-suara/ketik-45x.wav",
+"nama": "ketik-45x",
+"kata": [
+"ketik",
+"keyboard",
+"ngetik",
+"teks muncul"
+],
+"detik": 5.19
+},
+{
+"file": "efek-suara/ketik-60x.wav",
+"nama": "ketik-60x",
+"kata": [
+"ketik",
+"keyboard",
+"ngetik",
+"teks muncul"
+],
+"detik": 6.69
+},
+{
+"file": "efek-suara/glitch-01.wav",
+"nama": "glitch-01",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.25
+},
+{
+"file": "efek-suara/glitch-02.wav",
+"nama": "glitch-02",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.21
+},
+{
+"file": "efek-suara/glitch-03.wav",
+"nama": "glitch-03",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.28
+},
+{
+"file": "efek-suara/glitch-04.wav",
+"nama": "glitch-04",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.18
+},
+{
+"file": "efek-suara/glitch-05.wav",
+"nama": "glitch-05",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.24
+},
+{
+"file": "efek-suara/glitch-06.wav",
+"nama": "glitch-06",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.22
+},
+{
+"file": "efek-suara/glitch-07.wav",
+"nama": "glitch-07",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.37
+},
+{
+"file": "efek-suara/glitch-08.wav",
+"nama": "glitch-08",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.39
+},
+{
+"file": "efek-suara/glitch-09.wav",
+"nama": "glitch-09",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.3
+},
+{
+"file": "efek-suara/glitch-10.wav",
+"nama": "glitch-10",
+"kata": [
+"glitch",
+"digital",
+"error",
+"rusak"
+],
+"detik": 0.22
+},
+{
+"file": "efek-suara/laser-01.wav",
+"nama": "laser-01",
+"kata": [
+"laser",
+"zap",
+"sci-fi"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/laser-02.wav",
+"nama": "laser-02",
+"kata": [
+"laser",
+"zap",
+"sci-fi"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/laser-03.wav",
+"nama": "laser-03",
+"kata": [
+"laser",
+"zap",
+"sci-fi"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/laser-04.wav",
+"nama": "laser-04",
+"kata": [
+"laser",
+"zap",
+"sci-fi"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/laser-05.wav",
+"nama": "laser-05",
+"kata": [
+"laser",
+"zap",
+"sci-fi"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/laser-06.wav",
+"nama": "laser-06",
+"kata": [
+"laser",
+"zap",
+"sci-fi"
+],
+"detik": 0.35
+},
+{
+"file": "efek-suara/tik-tok-jam-3dtk.wav",
+"nama": "tik-tok-jam-3dtk",
+"kata": [
+"jam",
+"tik tok",
+"hitung mundur",
+"waktu"
+],
+"detik": 2.54
+},
+{
+"file": "efek-suara/tik-tok-jam-5dtk.wav",
+"nama": "tik-tok-jam-5dtk",
+"kata": [
+"jam",
+"tik tok",
+"hitung mundur",
+"waktu"
+],
+"detik": 4.54
+},
+{
+"file": "efek-suara/tik-tok-jam-10dtk.wav",
+"nama": "tik-tok-jam-10dtk",
+"kata": [
+"jam",
+"tik tok",
+"hitung mundur",
+"waktu"
+],
+"detik": 9.54
+},
+{
+"file": "efek-suara/detak-jantung-60bpm.wav",
+"nama": "detak-jantung-60bpm",
+"kata": [
+"detak jantung",
+"tegang",
+"deg-degan"
+],
+"detik": 3.33
+},
+{
+"file": "efek-suara/detak-jantung-80bpm.wav",
+"nama": "detak-jantung-80bpm",
+"kata": [
+"detak jantung",
+"tegang",
+"deg-degan"
+],
+"detik": 2.58
+},
+{
+"file": "efek-suara/detak-jantung-110bpm.wav",
+"nama": "detak-jantung-110bpm",
+"kata": [
+"detak jantung",
+"tegang",
+"deg-degan"
+],
+"detik": 1.97
+},
+{
+"file": "efek-suara/kaching-01.wav",
+"nama": "kaching-01",
+"kata": [
+"kaching",
+"uang",
+"jualan",
+"laku"
+],
+"detik": 1.74
+},
+{
+"file": "efek-suara/kaching-02.wav",
+"nama": "kaching-02",
+"kata": [
+"kaching",
+"uang",
+"jualan",
+"laku"
+],
+"detik": 1.74
+},
+{
+"file": "efek-suara/kaching-03.wav",
+"nama": "kaching-03",
+"kata": [
+"kaching",
+"uang",
+"jualan",
+"laku"
+],
+"detik": 1.74
+},
+{
+"file": "efek-suara/rewind-01.wav",
+"nama": "rewind-01",
+"kata": [
+"rewind",
+"mundur",
+"flashback"
+],
+"detik": 0.8
+},
+{
+"file": "efek-suara/rewind-02.wav",
+"nama": "rewind-02",
+"kata": [
+"rewind",
+"mundur",
+"flashback"
+],
+"detik": 0.8
+},
+{
+"file": "efek-suara/rewind-03.wav",
+"nama": "rewind-03",
+"kata": [
+"rewind",
+"mundur",
+"flashback"
+],
+"detik": 0.8
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-01.wav",
+"nama": "transisi-whoosh-hit-01",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.36
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-02.wav",
+"nama": "transisi-whoosh-hit-02",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.76
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-03.wav",
+"nama": "transisi-whoosh-hit-03",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.76
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-04.wav",
+"nama": "transisi-whoosh-hit-04",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.36
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-05.wav",
+"nama": "transisi-whoosh-hit-05",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.36
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-06.wav",
+"nama": "transisi-whoosh-hit-06",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.08
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-07.wav",
+"nama": "transisi-whoosh-hit-07",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.08
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-08.wav",
+"nama": "transisi-whoosh-hit-08",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.08
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-09.wav",
+"nama": "transisi-whoosh-hit-09",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.36
+},
+{
+"file": "efek-suara/transisi-whoosh-hit-10.wav",
+"nama": "transisi-whoosh-hit-10",
+"kata": [
+"transisi",
+"whoosh",
+"hit",
+"ganti adegan dramatis"
+],
+"detik": 2.36
+}
+]

@@ -52,6 +52,7 @@ export async function POST(req:NextRequest,{params}:{params:Promise<{id:string}>
   if(/Invalid MCP configuration|must define video-editor/.test(result.error||'')){
     return Response.json({error:result.error,agentStatus:result.status,agentReason:result.reason},{status:500});
   }
-  const timedOut=/timed out/i.test(result.error||'');
+  // A killed stall (no output for AGENT_STALL_TIMEOUT_MS) is a timeout from the client's point of view.
+  const timedOut=/timed out|stalled/i.test(result.error||'');
   return Response.json({error:result.error||'Claude Code CLI failed',agentStatus:result.status,agentReason:result.reason,code:result.code,signal:result.signal,details:result.stderr||result.stdout||null},{status:timedOut?504:502});
 }

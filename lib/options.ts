@@ -1,28 +1,66 @@
 import { randomUUID } from 'node:crypto';
-import { normalizeTimeline, timelineDurationFrames, type AudioClip, type CaptionClip, type Timeline, type Transcript, type TranscriptWord, type VideoClip } from '../types/timeline';
-import { listSources, readProjectJson, readTimeline, readTranscript, writeProjectJson, writeTimeline } from './projects';
-import { runAgentEdit, formatAgentDuration, DEFAULT_AGENT_TIMEOUT_MS, type AgentStatus } from './agent';
-import { buildLocalOverlays, OVERLAY_AGENT_GUIDE } from './overlays';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { normalizeTimeline, timelineDurationFrames, type AudioClip, type CaptionClip, type SceneSpec, type Timeline, type Transcript, type TranscriptWord, type VideoClip } from '../types/timeline';
+import { listSources, projectDir, readProjectJson, readTimeline, readTranscript, writeProjectJson, writeTimeline } from './projects';
+import {
+  runAgentEdit,
+  formatAgentDuration,
+  DEFAULT_AGENT_STALL_TIMEOUT_MS,
+  DEFAULT_AGENT_TIMEOUT_MS,
+  type AgentStatus,
+} from './agent';
+import { briefRejectsCartoons,
+  buildLocalOverlays,
+  choreographCartoonCast,
+  diversifyOverlayComposition,
+  diversifyTextPresets,
+  enforceOverlayLanguage,
+  settleOverlayLayout,
+  stageCartoonCast,
+  withOpeningHook,
+} from './overlays';
+import { planScene } from './scene';
 import { planRawAssets, rawAssetPromptNote, type RawAssetPlan } from './assets';
+import { stabilizeTimeline } from './timeline-guard';
 import { skillEffects, type Skill } from './skills';
+import { reviewVariety } from './variety';
+import { hyperframesLauncher } from './hyperframes';
 import { stylePresetSpec, type StylePreset, type StylePresetSpec } from './style-presets';
 import {
   attachVoiceOverToTimeline,
+  briefNarratorGender,
   captionClipsForScript,
-  planVoiceOverScript,
+  extractBriefScenes,
+  synthesizeSceneTimedVoiceOver,
+  planStoryForOption,
   resolveVoiceOverLanguage,
+  resolveVoiceOverScript,
+  sanitizeNarrationScript,
   scriptBeats,
   synthesizeVoiceOver,
   voiceOverAudioClip,
   type VoiceOverAsset,
   type VoiceOverSettings,
 } from './voiceover';
+import { writeNarrationScript } from './narration';
+import { storyCues, timeStoryBeats, type StoryBeatTiming, type StoryPlan } from './story';
 
 /**
  * Budget for the user's editing brief only. Skills, reference notes and overlay/MCP guidance are
  * resolved on the server and never count toward this limit.
+ *
+ * A detailed brief (creative treatment, script, references, timestamps) is normal input, so the cap
+ * is generous. The full text is always stored on disk; `briefForPrompt` only excerpts it for the
+ * Claude CLI, whose single-argument limit is ~128 KB.
  */
-export const MAX_BRIEF_CHARS = 12000;
+export const MAX_BRIEF_CHARS = 200_000;
+
+/** How much of the brief is inlined into the agent prompt. Anything longer is excerpted, not lost. */
+export const AGENT_BRIEF_EXCERPT_CHARS = 24_000;
+
+/** The brief's full text lives beside the project so the agent can pull the part the prompt omitted. */
+export const BRIEF_FILENAME = 'brief.md';
 
 /**
  * Per-option agent limits. By default an option runs until Claude Code finishes: no watchdog and no
@@ -30,6 +68,7 @@ export const MAX_BRIEF_CHARS = 12000;
  * and `AGENT_MAX_TURNS` put a hard cap back; `0` / `off` disables either one.
  */
 const MIN_AGENT_TIMEOUT_MS = 20 * 1000;
+const MIN_AGENT_STALL_MS = 60 * 1000;
 
 function unbounded(value: string): boolean {
   return value === '0' || value === 'off' || value === 'unlimited' || value === 'none' || value === 'false';
@@ -42,6 +81,18 @@ function agentTimeoutFor(defaultMs: number): number {
   if (unbounded(raw)) return 0;
   const configured = Number(raw);
   return Number.isFinite(configured) && configured >= MIN_AGENT_TIMEOUT_MS ? configured : defaultMs;
+}
+
+/**
+ * `0` = no stall watchdog. A healthy run streams events constantly, so only a run with no output at
+ * all for this long is treated as hung and killed.
+ */
+function agentStallTimeoutFor(defaultMs: number): number {
+  const raw = (process.env.AGENT_STALL_TIMEOUT_MS || '').trim().toLowerCase();
+  if (!raw) return defaultMs;
+  if (unbounded(raw)) return 0;
+  const configured = Number(raw);
+  return Number.isFinite(configured) && configured >= MIN_AGENT_STALL_MS ? configured : defaultMs;
 }
 
 /** `0` = no `--max-turns` flag; any positive value restores a hard turn cap. */
@@ -63,17 +114,46 @@ export class BriefValidationError extends Error {
   }
 }
 
-/** Normalise the brief and enforce the length budget, reporting the real length when rejected. */
+/** Normalise the brief and enforce the safety cap, reporting the real length when rejected. */
 export function validateBrief(value: unknown): string {
   const brief = typeof value === 'string' ? value.trim() : '';
   if (!brief) throw new BriefValidationError('prompt is required.', 0);
   if (brief.length > MAX_BRIEF_CHARS) {
     throw new BriefValidationError(
-      `prompt must be ${MAX_BRIEF_CHARS} characters or fewer (received ${brief.length} characters).`,
+      `prompt must be ${MAX_BRIEF_CHARS} characters or fewer (received ${brief.length} characters). ` +
+      'Split the brief into a shorter creative brief plus attached reference files instead of sending one giant prompt.',
       brief.length,
     );
   }
   return brief;
+}
+
+/**
+ * Brief text for the Claude CLI prompt. Long briefs keep their opening (the goal, the treatment) and
+ * their closing (the concrete instructions) with a clear marker in between; the middle is reachable
+ * through `mcp__video-editor__get_brief`, so no instruction silently disappears.
+ */
+export function briefForPrompt(brief: string): string {
+  if (brief.length <= AGENT_BRIEF_EXCERPT_CHARS) return brief;
+  const headLength = Math.round(AGENT_BRIEF_EXCERPT_CHARS * 0.7);
+  const tailLength = AGENT_BRIEF_EXCERPT_CHARS - headLength;
+  const head = brief.slice(0, headLength).replace(/\s+\S*$/, '');
+  const tail = brief.slice(-tailLength).replace(/^\S*\s+/, '');
+  const omitted = Math.max(0, brief.length - head.length - tail.length);
+  return [
+    head,
+    `[…${omitted} karakter di tengah brief tidak dimuat ke prompt CLI. Teks lengkap tersimpan di ${BRIEF_FILENAME} dan bisa dibaca lewat mcp__video-editor__get_brief (offset/limit) sebelum mengambil keputusan struktural. Bagian akhir brief:]`,
+    tail,
+  ].join('\n\n');
+}
+
+/** Persist the untouched brief so `get_brief` and later re-generations can read it whole. */
+export async function writeBriefFile(projectId: string, brief: string): Promise<void> {
+  try {
+    await fs.writeFile(path.join(projectDir(projectId), BRIEF_FILENAME), `${brief}\n`, 'utf8');
+  } catch {
+    // A brief file is a convenience for the agent; a read-only project must not fail generation.
+  }
 }
 
 /**
@@ -91,10 +171,12 @@ function boundSeconds(value: number): number {
 /** Read an explicit target duration from the brief ("12 detik", "30s", "1 menit"); else 15s. */
 export function targetDurationSeconds(prompt: string, fallbackSeconds = DEFAULT_FOOTAGE_FREE_SECONDS): number {
   const text = prompt.toLowerCase();
-  const minutes = /(\d+(?:[.,]\d+)?)\s*(?:menit|minutes?|mins?)\b/.exec(text);
+  // "1 menit 30 detik" / "1 minute 30 seconds" / "1 menit dan 30 detik" = 90s, not 60s.
+  const minutes = /(\d+(?:[.,]\d+)?)\s*(?:menit|minutes?|mins?)\b(?:\s*(?:dan|and|,)?\s*(\d+)\s*(?:detik|seconds?|secs?|s)\b)?/.exec(text);
   if (minutes) {
     const value = Number(minutes[1].replace(',', '.'));
-    if (Number.isFinite(value) && value > 0) return boundSeconds(value * 60);
+    const extra = minutes[2] ? Number(minutes[2]) : 0;
+    if (Number.isFinite(value) && value > 0) return boundSeconds(value * 60 + extra);
   }
   const seconds = /(\d+(?:[.,]\d+)?)\s*(?:detik|seconds?|secs?|s)\b/.exec(text);
   if (seconds) {
@@ -274,11 +356,117 @@ type VariantConfig = {
   maxTurns: number;
 };
 
+/** Short overlay copy taken from the plan's own content beats (hook/points/turn/cta). */
+function narrationFromBeats(beats: StoryBeatTiming[]) {
+  const labels = (kind: StoryBeatTiming['kind']) => beats.filter((beat) => beat.kind === kind && beat.label).map((beat) => beat.label);
+  const hookBeat = beats.find((beat) => beat.kind === 'hook') || beats[0];
+  const points = labels('point');
+  const cta = labels('cta')[0];
+  const turn = labels('turn')[0] || labels('recap')[0];
+  const question = hookBeat && /\?\s*$/.test(hookBeat.spoken) && hookBeat.spoken.split(/\s+/).length <= 8 ? hookBeat.spoken : undefined;
+  return {
+    hook: hookBeat?.label || points[0] || '',
+    callout: points[1] || points[0] || labels('context')[0] || hookBeat?.label || '',
+    emphasis: turn || points[points.length - 1] || hookBeat?.label || '',
+    points,
+    ...(question ? { title: question } : {}),
+    ...(cta ? { cta } : {}),
+  };
+}
+
+/**
+ * Last pass over an option's overlays, applied to both the local builder and an AI Director timeline:
+ * the topic-derived scene is attached, a readable opening layer is guaranteed in the first frames, and
+ * every text layer is kept inside the safe zone without sharing a lane with another layer at the same
+ * moment.
+ */
+function finalizeVisuals(
+  timeline: Timeline,
+  input: {
+    scene: SceneSpec;
+    fps: number;
+    variant: 'opsi-1' | 'opsi-2';
+    opener?: string;
+    subtext?: string;
+    /** The user's brief: decides the `tanpa kartun` opt-out and seeds the cast. */
+    prompt?: string;
+    /** Spoken language of the voice over; all on-screen copy is locked to it. */
+    language?: 'id' | 'en';
+    /** Narration copy for cartoon speech/popups and for replacing foreign on-screen lines. */
+    narration?: NonNullable<Parameters<typeof buildLocalOverlays>[0]['narration']>;
+    /** Spoken beats, so a comic popup lands on the line it reacts to. */
+    beats?: StoryBeatTiming[];
+    voiceEndFrame?: number;
+    /**
+     * The AI Director built this timeline. Its presets, anchors and cast are the director's choices,
+     * so they are kept: only the language guard and the overlap-free layout pass run on it. Rewriting
+     * them with the local templates is what made every directed video look alike.
+     */
+    directed?: boolean;
+  },
+): Timeline {
+  const fps = input.fps > 0 ? input.fps : 30;
+  const durationFrames = timelineDurationFrames(timeline);
+  // A timeline that mixes languages (English cards over an Indonesian read) is not a valid option at
+  // any composition quality, so the language guard runs before the layout pass.
+  const languageLocked = enforceOverlayLanguage({
+    // Preset and anchor variety run before the layout pass: a run of identical cards, or a run of
+    // cards on one column, is what made an option read as a template instead of an edit.
+    motionGraphics: input.directed
+      ? timeline.tracks.motionGraphics
+      : diversifyOverlayComposition(diversifyTextPresets(timeline.tracks.motionGraphics), fps),
+    cartoons: timeline.tracks.cartoons,
+  }, {
+    language: input.language,
+    copy: input.narration
+      ? [
+          input.narration.hook,
+          ...(input.narration.points || []),
+          input.narration.callout,
+          input.narration.emphasis,
+          input.narration.cta,
+        ].filter((line): line is string => Boolean(line && line.trim()))
+      : [],
+  });
+  // The cast is a product guarantee, not a style choice: an AI Director timeline that only added text
+  // cards still renders with an animated character, a comic popup on a spoken beat and a comic effect.
+  const cartoons = input.directed ? languageLocked.cartoons : choreographCartoonCast(stageCartoonCast(languageLocked.cartoons, {
+    prompt: input.prompt || '',
+    variant: input.variant,
+    fps,
+    durationFrames,
+    ...(input.voiceEndFrame ? { voiceEndFrame: input.voiceEndFrame } : {}),
+    ...(input.narration ? { narration: input.narration } : {}),
+    ...(input.beats?.length ? { beatPlan: input.beats } : {}),
+    motionGraphics: languageLocked.motionGraphics,
+  }), {
+    fps,
+    durationFrames,
+    prompt: input.prompt || '',
+    variant: input.variant,
+    ...(input.beats?.length ? { beatPlan: input.beats } : {}),
+  });
+  const laidOut = settleOverlayLayout(languageLocked.motionGraphics, fps);
+  const motionGraphics = input.directed ? laidOut : settleOverlayLayout(
+    withOpeningHook(laidOut, {
+      fps,
+      durationFrames,
+      variant: input.variant,
+      accent: input.scene.accent,
+      ...(input.opener ? { text: input.opener } : {}),
+      ...(input.subtext ? { subtext: input.subtext } : {}),
+      holdFrames: Math.min(durationFrames, Math.round(fps * 2.4)),
+    }),
+    fps,
+  );
+  return { ...timeline, scene: input.scene, tracks: { ...timeline.tracks, motionGraphics, cartoons } };
+}
+
 export function buildLocalOption(
   base: Timeline,
   transcript: Transcript,
   config: VariantConfig,
-  context: { prompt?: string; skills?: Skill[]; referenceNote?: string; voiceover?: VoiceOverAsset; targetSeconds?: number; rawAssets?: RawAssetPlan } = {},
+  context: { prompt?: string; skills?: Skill[]; referenceNote?: string; voiceover?: VoiceOverAsset; targetSeconds?: number; rawAssets?: RawAssetPlan; beats?: StoryBeatTiming[] } = {},
 ): { timeline: Timeline; summary: string } {
   const fps = base.fps || 30;
   const voiceover = context.voiceover;
@@ -385,12 +573,19 @@ export function buildLocalOption(
     // Footage-free options need one animation layer spanning the whole target duration.
     ...(hasFootage ? {} : { sceneFrames }),
     ...(voiceover ? { voiceEndFrame: voiceFrames } : {}),
-    ...(voiceover ? { narration: scriptBeats(voiceover.script, context.prompt || '') } : {}),
+    // Once a beat plan exists, screen copy comes from its content beats only — never from a framing
+    // sentence ("Kita bahas …", "Ada tiga hal …") that the script uses to connect points.
+    ...(context.beats?.length
+      ? { narration: narrationFromBeats(context.beats) }
+      : voiceover
+        ? { narration: scriptBeats(voiceover.script, context.prompt || '') }
+        : {}),
+    ...(context.beats?.length ? { beatPlan: context.beats } : {}),
     ...(context.rawAssets
       ? {
           rawAssets: {
             ...(context.rawAssets.backdrop ? { image: context.rawAssets.backdrop.src } : {}),
-            ...(context.rawAssets.sticker ? { sticker: context.rawAssets.sticker.src } : {}),
+            ...(context.rawAssets.sticker ? { sticker: context.rawAssets.sticker.src, stickerUploaded: context.rawAssets.sticker.asset.tags.includes('upload') } : {}),
           },
         }
       : {}),
@@ -438,51 +633,80 @@ function styleDirection(style: StylePresetSpec): string {
   return style.direction.join('\n');
 }
 
-function agentPrompt(label: string, brief: string, context: { footage: string[]; targetSeconds: number; voiceover?: VoiceOverAsset; style?: StylePresetSpec | null; rawAssets?: string }) {
+function agentPrompt(label: string, brief: string, context: { noCartoon?: boolean; footage: string[]; targetSeconds: number; voiceover?: VoiceOverAsset; style?: StylePresetSpec | null; rawAssets?: string; beats?: StoryBeatTiming[] }) {
+  // A starting direction, not a shot list. The brief, the spoken beats and the footage decide the
+  // actual composition; the two options only need to feel like two different edits.
   const overlayDirection = label === 'Opsi 1'
-    ? [
-        'Overlay direction for Opsi 1 (informative, structured, still lively):',
-        '- Opening: a title or hook card in the first 2 seconds with a subtitle chip, then a second highlight marker on the first key point.',
-        '- Middle: alternate a callout badge and a highlight/kinetic emphasis every 1.5-3 seconds, each at a different position (top, upper third, lower third) so the frame keeps changing.',
-        '- Use the `steps` preset for the numbered points (poin 1/2/3) with text "label | label | label"; it lands one badge per beat.',
-        '- A slim progress bar at the very top of the frame (y 5-10) that never enters the bottom caption band.',
-        '- One friendly cartoon character (milo/luna) with a clear pose change and a short speech bubble; add an effect clip only when it fits the beat.',
-        '- Vertical safe zone: keep every text layer between y 14 and y 72. Below y 74 is the TikTok/IG action bar, right icon column and caption band.',
-        '- Captions are 3-5 words per chunk with the spoken word highlighted; time each overlay to the caption chunk/beat it names.',
-        '- Give clips different entrances with keyframes (pop, slide, rise) and different durations instead of one repeated look. Keep text 2-6 words.',
-      ].join('\n')
-    : [
-        'Overlay direction for Opsi 2 (punchy, kinetic, high energy):',
-        '- Opening: an oversized hook/kinetic text block that lands in the first second, plus a callout badge on the next beat.',
-        '- Middle: a wipe or zoom transition on a strong beat, a second kinetic emphasis with a different accent colour, and a numbered `steps` badge (poin 1/2/3) on its own beat.',
-        '- A slim progress bar at the very top (y 5-10), clear of the bottom caption band.',
-        '- Keep every text layer inside the vertical safe zone (y 14-72); y > 74 is covered by the TikTok/IG UI and captions.',
-        '- One high-energy cartoon (zap) with a bold pose plus a comic popup and/or effect clip on a different beat.',
-        '- Vary position, duration, rotation and keyframe entrances per clip; never stack two overlays in the same spot at the same time. Keep it clearly different from Opsi 1.',
-      ].join('\n');
+    ? 'Direction for Opsi 1 — a clean, legible cut: one focal column, the idea lands first, decoration supports it. Set your own anchors and layer count; this is a stance, not a layout. Improve on it whenever the brief asks for something else.'
+    : 'Direction for Opsi 2 — a bolder, faster cut with off-centre anchors, stacked/offset layers and shorter holds. It must feel like a different edit from Opsi 1 (different positions, rhythm and layer count), not the same frame with a new colour and new copy. Adapt it freely to the brief.';
+  const creativeRule = [
+    'Creative authority: you are the director and editor of this short. The brief and the voice-over are the source of truth; the option direction above is a starting point, not a checklist.',
+    'Decide the arc, the number of layers, the transitions, the mix and the on-screen wording yourself. There is no required title card, progress bar, steps badge, recap, SFX count or overlay cadence — add a layer only when it makes that specific line land.',
+    context.noCartoon
+      ? 'This brief rejects cartoon/mascot styling: do NOT call add_cartoon_animation at all (no milo/luna/zap, no comic popups or speech bubbles). Characters, creatures and crowds appear as silhouettes inside painted `scene` backdrops (subject: knight, dragon, army, king, figure, horse-rider…). Keep text sparse and cinematic: a title, a few short lines that land the narration, no badges or stickers.'
+      : 'The frame must never be text-only: stage at least one cartoon character with add_cartoon_animation (the character holding most of the read, pose/expression picked per beat) plus one comic popup or effect, unless the brief explicitly says "tanpa kartun" / "no cartoon". Text cards over a bare backdrop read as a template.',
+    'Do not reuse a fixed structure (hook → points → recap → CTA) unless the brief itself wants it. Let the topic pick the shape: one turn, a running example, a comparison, a build-up, a punchline, a quiet beat…',
+    'Vary rhythm and composition: no repeated preset sequence, no new layer every N seconds, no identical layout copied down the timeline.',
+    ...(context.noCartoon ? [] : ['Choreograph the cartoon cast per beat: change its pose, expression and side/position every 2-4 seconds. A single character clip holding one pose at one x/y for the whole read is a failed composition, not a safe default.']),
+  ].join(' ');
+  const shotRule = hyperframesLauncher()
+    ? 'Remotion + HyperFrames: build the edit in Remotion (scene backdrops, titles, captions, SFX, the voice over), and render 3-5 hero shots with render_hyperframes_shot for the moments that matter most (the opening title card, the first reveal of the main character or creature, the climax, the twist, the final image). Each shot 3-7s, painted to match the brief (its palette, setting and mood), placed at the exact second of its beat; keep Remotion titles off the seconds a shot already carries its own title. Fix every check error the tool returns.'
+    : '';
+  const worldRule = [
+    'World and backdrop: the background must show the brief\'s own places and atmosphere. Use add_motion_graphic preset `scene` for every location/beat (setting + mood + weather + subject taken from the brief: e.g. a ruined castle under a red sky with lightning and the dragon, a foggy forest with the knight). Cut or crossfade to a new scene when the story moves, and give each one camera keyframes (push-in scale 1→1.15, x drift, or a pull-back).',
+    'Do not use the library `image` gradient plates as the location of a story. Call generate_backdrop first if you want an AI-painted image for a key scene; when it fails, use `scene` instead.',
+    'If the brief lists scenes with timestamps (e.g. "SCENE 1 (00:00–00:12)"), follow that structure: each scene starts at its timestamp (scaled to the real voice-over length if it differs), with its own backdrop, subject, on-screen title and transition (lightning flash → `wipe`/`zoom` with a matching accent, impact → SFX).',
+  ].join(' ');
+  const guardrailRule = [
+    'Hard constraints (readability and sync, not style):',
+    '- Keep on-screen text inside the readable zone (y 15-70) and out of the bottom caption band; two layers must never collide or cover the subject. Vary the anchor (left column, right column, upper band) yourself instead of re-centring every layer, and change the composition on a beat: a new pose/side for the character, a different column for the next card, a beat-locked transition instead of one static frame.',
+    '- Put each overlay on the spoken beat it illustrates (see the beat list below); silence does not need decoration.',
+    '- Timing for flicker-free text: a text layer starts on the first frame of the word it shows, never earlier; hold it at least 0.8s (24 frames at 30fps); never place two text layers (or two captions) on the same lane at the same time; a caption ends before the next one starts; do not add the same text twice. Use whole-number frames only, and check each clip against get_project_context before you finish.',
+    '- Every on-screen word, point and caption must come from the brief or the voice-over script; never invent facts, numbers, quotes, brand claims or media paths.',
+    '- Do not move or replace the voice-over audio clip, and do not run a layer past the end of the timeline.',
+  ].join('\n');
   // Footage is optional, but invented media paths are never allowed: list what actually exists.
   const footageRule = context.footage.length
     ? `Available project footage (the ONLY media files that exist; never invent or guess a .mp4/.png path — copy one of these exact values when you need footage): ${context.footage.join(', ')}.`
     : 'This project has no footage files. Build the option from motion-graphics and cartoon tracks only: do NOT add video clips, do NOT invent .mp4/.png paths, and keep every overlay inside the target duration.';
-  const durationRule = `Target duration: about ${context.targetSeconds}s. If the brief names its own duration, follow the brief exactly.`;
+  const durationRule = `Target duration: about ${context.targetSeconds}s. If the brief names its own duration or pacing, the brief wins over this number.`;
   // The agent writes overlays/captions itself: keep that copy in the narration's language instead of
   // letting an English prompt produce English text over an Indonesian voice over.
   const languageRule = context.voiceover?.language === 'id'
-    ? 'Language: every on-screen word (motion graphics, cartoon speech, captions) must be natural Bahasa Indonesia, matching the voice-over script. Never English copy, except brand names or terms the brief itself uses.'
-    : 'Language: keep every on-screen word in the same language as the voice-over script.';
+    ? 'Language: the voice-over is Bahasa Indonesia. Every on-screen word (motion graphics, cartoon speech, captions) must be natural Bahasa Indonesia too, even when this brief/prompt is written in English, and even when the brief itself is in English. Never translate the narration or replace it with English copy; only brand names and terms the script already uses stay as written.'
+    : 'Language: keep every on-screen word in the same language as the voice-over script, even when the brief is written in another language.';
+  // Topic lock: style context (reference notes, preset descriptions, skills) must never become copy.
+  // This is what kept example wording from an earlier reference/preset out of a new brief's video.
+  const topicRule = [
+    'Topic lock: the ONLY subject of this video is the user brief below. Every beat from the first second to the last must stay on that topic.',
+    'Active skills decide the STYLE (rhythm, layout, caption grammar, staging) and must be followed; style notes, reference notes, presets and the catalogue guide pacing/layout. None of them is CONTENT — never reuse their wording, examples or subjects as narration, captions, overlay text, cartoon speech or points.',
+    'On-screen text must come from the brief or the voice-over script quoted here; if a line does not belong to the brief, do not render it.',
+  ].join(' ');
   return [
-    label === 'Opsi 1'
-      ? 'Create Option 1 (Opsi 1): a clean, polished vertical edit. Remove silences longer than 0.6s, keep one continuous main video track, generate hormozi captions from the transcript, and preserve story clarity.'
-      : 'Create Option 2 (Opsi 2): a more energetic, fast-paced vertical edit. Remove silences longer than 0.35s, generate minimal captions, and punch in with a subtle zoom on strong beats. Keep it clearly different from Option 1.',
+    `Create ${label} for this project as a vertical edit.`,
     overlayDirection,
+    creativeRule,
+    worldRule,
+    shotRule,
+    guardrailRule,
     // Context and tool schemas come from the MCP server; reading repository source only wastes time.
     'Start with get_project_context, then build this option entirely with the MCP editing tools. Do not read or list repository source (remotion/, lib/, app/, components/) — file tools are disabled for this run. There is no tool-call budget: keep going until every layer described above exists, and retry a failing call at most once with corrected arguments.',
     footageRule,
     durationRule,
     languageRule,
-    ...(context.style ? [styleDirection(context.style)] : []),
+    topicRule,
+    ...(context.style
+      ? [`Style reference (adapt it to this topic; do not copy its wording or force its beat count):\n${styleDirection(context.style)}`]
+      : []),
     ...(context.voiceover
-      ? [`Voice-over narration is already generated at ${context.voiceover.src} (${context.voiceover.durationSec.toFixed(1)}s, ${context.voiceover.language}/${context.voiceover.style}). Keep that audio clip in place and time overlays/cartoons to these spoken beats: "${context.voiceover.script}"`]
+      ? [context.voiceover.segments?.length
+          ? `Voice-over narration is already generated at ${context.voiceover.src} (${context.voiceover.durationSec.toFixed(1)}s total) as one line per scene, with silence between them for the picture to breathe. Line timings: ${context.voiceover.segments.map((segment, index) => `scene ${index + 1} ${segment.startSec.toFixed(1)}-${segment.endSec.toFixed(1)}s "${segment.text}"`).join('; ')}. Each scene's backdrop and title must already be on screen when its line starts; fill the silent stretches with camera moves, transitions and SFX, not text.`
+          : `Voice-over narration is already generated at ${context.voiceover.src} (${context.voiceover.durationSec.toFixed(1)}s, ${context.voiceover.language}/${context.voiceover.style}). Keep that audio clip in place and time overlays/cartoons to these spoken beats: "${context.voiceover.script}"`]
+      : []),
+    ...(context.beats?.length
+      ? [`Spoken beat timeline (seconds, from the voice-over): ${context.beats
+          .map((beat) => `${beat.startSec.toFixed(1)}-${beat.endSec.toFixed(1)}s ${beat.label || beat.kind}`)
+          .join('; ')}. Put each overlay on the beat it illustrates and never move the narration.`]
       : []),
     ...(context.rawAssets ? [context.rawAssets] : []),
     `User brief: ${brief}`,
@@ -521,6 +745,9 @@ export async function generateOptions(
 ): Promise<OptionsState> {
   // Only the user's brief is length-limited; skills/reference/overlay guidance are server-side context.
   const brief = validateBrief(input.prompt);
+  // Keep the whole brief on disk: the agent prompt inlines an excerpt for long briefs and can read
+  // the rest through `get_brief`, so a detailed treatment is never rejected or silently shortened.
+  await writeBriefFile(projectId, brief);
   const base = await readTimeline(projectId);
   // Real footage filenames only; footage may be none, some, or all of the project clips.
   const footage = (await listSources(projectId)).map((source) => source.path);
@@ -575,9 +802,14 @@ export async function generateOptions(
     : configs;
 
   const agentEnabled = input.useAgent !== false;
+  // A cinematic/realistic brief (or an explicit "no cartoon") never gets the mascot cast.
+  const noCartoon = briefRejectsCartoons(brief);
   const options: EditOption[] = [];
   const failures: Array<{ label: string; reason: string }> = [];
   const warnings: string[] = [];
+  if (brief.length > AGENT_BRIEF_EXCERPT_CHARS) {
+    warnings.push(`Brief ${brief.length.toLocaleString('id-ID')} karakter: bagian tengah tidak dimuat ke prompt CLI, teks lengkap tersimpan di ${BRIEF_FILENAME} dan tersedia lewat tool get_brief.`);
+  }
   let connectedBin: string | undefined;
   let connectedCount = 0;
   /** Structured per-option progress so both generations are easy to follow in the log panel. */
@@ -587,16 +819,71 @@ export async function generateOptions(
   for (const config of resolvedConfigs) {
     const optionStartedAt = Date.now();
     let voiceover: VoiceOverAsset | undefined;
+    // One beat plan per option: narration, overlays and SFX all read their timing from it.
+    let story: StoryPlan | undefined;
     if (input.voiceover?.enabled) {
       // The brief decides the spoken language: an Indonesian brief is always read in Bahasa Indonesia
       // (id-ID), even when a stale client still sends `language: 'en'`.
       const language = resolveVoiceOverLanguage(brief, input.voiceover.language, input.voiceover.script);
+      // A script already written inside the brief (an English prompt can carry an Indonesian VO
+      // script verbatim) is spoken as written instead of being re-planned in the prompt's language.
+      const written = resolveVoiceOverScript(brief, input.voiceover.script);
+      const budgetSeconds = voiceOverBudgetSeconds(base, brief, preset?.targetSeconds);
+      // Every script path ends in the same guard: labels, prompt lines and meta sentences are removed
+      // before anything is spoken, captioned or timed.
+      let scriptSource: 'auto' | 'ai' | 'manual' = written.source === 'auto' ? 'auto' : 'manual';
+      let scriptText = sanitizeNarrationScript(written.text, { language });
+      if (written.source === 'brief' && scriptText) {
+        log(
+          'voiceover',
+          config.label,
+          `${config.label} · naskah VO dari brief dipakai apa adanya (${scriptText.split(/\s+/).filter(Boolean).length} kata, ${language === 'id' ? 'id-ID' : 'en-US'}) — tidak ditulis ulang.`,
+        );
+      }
+      // No usable written script: the AI writes the narration from the brief's own subject. The brief
+      // is context for the writer, never lines to read, and its output is filtered above and again
+      // in `synthesizeVoiceOver` before TTS.
+      if (!scriptText) {
+        input.onStatus?.('claude_generating', `Menulis naskah Voice Over ${config.label} (${language === 'id' ? 'id-ID' : 'en-US'})…`);
+        const authored = await writeNarrationScript({
+          brief,
+          language,
+          style: input.voiceover.style,
+          ...(preset ? { pace: preset.narration.pace } : {}),
+          variant: config.id,
+          targetSeconds: budgetSeconds,
+          projectName: base.name,
+        }).catch((error: unknown) => ({
+          ok: false as const,
+          reason: error instanceof Error ? error.message : String(error),
+        }));
+        if (authored.ok) {
+          scriptText = authored.text;
+          scriptSource = 'ai';
+          log(
+            'voiceover',
+            config.label,
+            `${config.label} · naskah ditulis AI (${authored.provider}${authored.model ? `/${authored.model}` : ''}) · ${scriptText.split(/\s+/).filter(Boolean).length} kata · ${language === 'id' ? 'id-ID' : 'en-US'}`,
+          );
+        } else {
+          log(
+            'voiceover',
+            config.label,
+            `${config.label} · naskah AI tidak tersedia (${authored.reason}); memakai penyusun lokal dari poin brief.`,
+          );
+        }
+      }
       // A calm preset slows the TTS read and shortens the sentences instead of raising the pitch.
+      const narratorGender = briefNarratorGender(brief);
       const settings: VoiceOverSettings = {
         ...input.voiceover,
         language,
+        script: scriptText,
         ...(preset ? { pace: preset.narration.pace } : {}),
+        ...(narratorGender ? { gender: narratorGender } : {}),
       };
+      // A brief written scene by scene with timestamps gets each narration line at its own scene.
+      const timedScenes = written.source === 'brief' && !input.voiceover.script.trim() ? extractBriefScenes(brief) : [];
       if (language !== input.voiceover.language) {
         log(
           'voiceover',
@@ -604,26 +891,36 @@ export async function generateOptions(
           `${config.label} · Bahasa Voice Over dikunci ke ${language === 'id' ? 'Indonesia (id-ID)' : 'Inggris (en-US)'} mengikuti brief; toggle ${input.voiceover.language.toUpperCase()} diabaikan.`,
         );
       }
-      const budgetSeconds = voiceOverBudgetSeconds(base, brief, preset?.targetSeconds);
-      const script = planVoiceOverScript(brief, settings, config.id, budgetSeconds, base.name);
+      story = planStoryForOption(brief, settings, config.id, budgetSeconds, base.name);
+      const script = story.script;
       log(
         'voiceover',
         config.label,
         `${config.label} · Voice Over ${settings.language.toUpperCase()} · ${settings.style} · target ${budgetSeconds.toFixed(1)}s · naskah ${script.split(/\s+/).filter(Boolean).length} kata`,
       );
       input.onStatus?.('claude_generating', `Menyiapkan Voice Over ${config.label} (${settings.language}/${settings.style})…`);
-      voiceover = await synthesizeVoiceOver(projectId, config.id, script, settings, budgetSeconds);
+      if (timedScenes.length) {
+        voiceover = await synthesizeSceneTimedVoiceOver(projectId, config.id, timedScenes, settings, budgetSeconds);
+        log(
+          'voiceover',
+          config.label,
+          `${config.label} · narasi per scene: ${timedScenes.length} bagian ditempatkan di timestamp brief (${voiceover.segments?.map((segment) => `${segment.startSec.toFixed(0)}s`).join(', ') || '-'})${narratorGender ? ` · narator ${narratorGender === 'male' ? 'pria' : 'wanita'}` : ''}`,
+        );
+      } else {
+        voiceover = await synthesizeVoiceOver(projectId, config.id, script, settings, budgetSeconds, scriptSource);
+      }
       // Keep the read in sync with the target: providers differ in speed (Gemini vs edge-tts), so a
       // calm auto-written script that lands >12% off the target is re-planned once against the
       // measured words/second. A manual script or a placeholder is never rewritten.
       const drift = voiceover.durationSec / budgetSeconds;
-      if (preset && !voiceover.synthetic && !settings.script.trim() && (drift > 1.12 || drift < 0.85)) {
-        const refit = planVoiceOverScript(brief, settings, config.id, budgetSeconds / drift, base.name);
-        if (refit !== script) {
-          const retry = await synthesizeVoiceOver(projectId, config.id, refit, settings, budgetSeconds);
+      if (preset && !voiceover.segments && !voiceover.synthetic && !settings.script.trim() && (drift > 1.12 || drift < 0.85)) {
+        const refit = planStoryForOption(brief, settings, config.id, budgetSeconds / drift, base.name);
+        if (refit.script !== script) {
+          const retry = await synthesizeVoiceOver(projectId, config.id, refit.script, { ...settings, script: refit.script }, budgetSeconds, 'auto');
           if (!retry.synthetic && Math.abs(retry.durationSec - budgetSeconds) < Math.abs(voiceover.durationSec - budgetSeconds)) {
             log('voiceover', config.label, `${config.label} · naskah disesuaikan ${voiceover.durationSec.toFixed(1)}s → ${retry.durationSec.toFixed(1)}s (target ${budgetSeconds.toFixed(1)}s)`);
             voiceover = retry;
+            story = refit;
           }
         }
       }
@@ -636,14 +933,18 @@ export async function generateOptions(
     }
     // Raw assets (SFX, sticker, background plate) are matched to this option's beats and staged in
     // the project before the timeline is built, so the local builder and the agent see the same files.
+    const sceneSeconds = voiceover?.durationSec ?? targetSeconds;
+    const beatTimings = story ? timeStoryBeats(story, sceneSeconds, base.fps || 30) : [];
     const rawAssets = await planRawAssets({
       projectId,
       brief,
       fps: base.fps || 30,
-      durationSeconds: voiceover?.durationSec ?? targetSeconds,
+      durationSeconds: sceneSeconds,
       variant: config.id,
       pacing: config.pacing,
       hasFootage: base.tracks.video.length > 0,
+      // Cues land on the narration's own beats instead of fixed percentages of the runtime.
+      ...(beatTimings.length ? { cues: storyCues(beatTimings, sceneSeconds, config.id) } : {}),
     }).catch((error) => {
       const message = error instanceof Error ? error.message : String(error);
       warnings.push(`${config.label}: library aset mentah tidak bisa dipakai (${message}).`);
@@ -663,11 +964,21 @@ export async function generateOptions(
       referenceNote: input.referenceNote,
       voiceover,
       targetSeconds,
+      ...(beatTimings.length ? { beats: beatTimings } : {}),
       ...(rawAssets ? { rawAssets } : {}),
     });
     let timeline = local.timeline;
     let summary = local.summary;
     let source: EditOption['source'] = 'local';
+    // Topic → scene palette/motif, plus the opening copy used when a timeline reaches this point
+    // without any text in its first frames (typically an AI Director timeline).
+    const scene = planScene({ brief, ...(story?.topic ? { topic: story.topic } : {}), variant: config.id });
+    const openerBeats = beatTimings.length
+      ? narrationFromBeats(beatTimings)
+      : voiceover
+        ? scriptBeats(voiceover.script, brief)
+        : undefined;
+    const projectLabel = base.name.replace(/[-_]+/g, ' ').trim();
     let warning: string | undefined;
     let agentTools: string[] | undefined;
     let agentMs: number | undefined;
@@ -676,31 +987,37 @@ export async function generateOptions(
     if (agentEnabled) {
       const timeoutMs = agentTimeoutFor(config.agentTimeoutMs);
       const maxTurns = agentMaxTurnsFor(config.maxTurns);
+      const stallMs = agentStallTimeoutFor(DEFAULT_AGENT_STALL_TIMEOUT_MS);
       const timeLabel = timeoutMs > 0 ? `batas ${formatAgentDuration(timeoutMs)}` : 'tanpa batas waktu';
       const turnLabel = maxTurns > 0 ? `maks ${maxTurns} turn` : 'tanpa batas turn';
+      const stallLabel = stallMs > 0 ? `macet ${formatAgentDuration(stallMs)}` : 'tanpa deteksi macet';
       // Reset the working timeline so the agent starts from the ingested base.
       await writeTimeline(projectId, structuredClone(base));
       log(
         'agent-start',
         config.label,
-        `${config.label} · menjalankan Claude Code · ${timeLabel} · ${turnLabel} · MCP-only`,
-        { timeoutMs, maxTurns },
+        `${config.label} · menjalankan Claude Code · ${timeLabel} · ${turnLabel} · ${stallLabel} · MCP-only`,
+        { timeoutMs, maxTurns, stallMs },
       );
       input.onStatus?.('claude_generating', `Menjalankan Claude Code CLI untuk ${config.label} (${timeLabel})…`);
       const result = await runAgentEdit({
         projectId,
         label: config.label,
-        prompt: agentPrompt(config.label, brief, {
+        prompt: agentPrompt(config.label, briefForPrompt(brief), {
+          noCartoon,
           footage,
           targetSeconds,
           voiceover,
           style: preset,
+          beats: beatTimings,
           rawAssets: rawAssets ? rawAssetPromptNote(rawAssets) ?? undefined : undefined,
         }),
         skills: input.skills.map((skill) => ({ name: skill.name, rule: skill.rule, description: skill.description })),
         referenceNotes: input.referenceNote,
+        noCartoon,
         timeoutMs,
         maxTurns,
+        stallTimeoutMs: stallMs,
         onLog: input.onLog,
       });
       agentMs = Date.now() - optionStartedAt;
@@ -718,9 +1035,21 @@ export async function generateOptions(
           timeline = voiceover
             ? attachVoiceOverToTimeline({ ...agentTimeline, projectId }, voiceover)
             : { ...agentTimeline, projectId };
+          // A cinematic brief reads its narration as film subtitles, not TikTok candy pills.
+          if (noCartoon) {
+            timeline = { ...timeline, tracks: { ...timeline.tracks, captions: timeline.tracks.captions.map((clip) => ({ ...clip, style: 'cinematic' as const })) } };
+          }
           const durationSec = timelineDurationFrames(timeline) / timeline.fps;
           summary = `AI Director · ${durationSec.toFixed(1)}s · ${timeline.tracks.video.length} clip${timeline.tracks.video.length === 1 ? '' : 's'} · ${timeline.tracks.captions.length} captions · ${timeline.tracks.motionGraphics.length} motion · ${timeline.tracks.cartoons.length} cartoon`;
           source = 'agent';
+          const variety = reviewVariety(timeline);
+          log(
+            'variety',
+            config.label,
+            variety.ok
+              ? `${config.label} · cek variasi lolos (${variety.stats.characters.length} karakter, ${variety.stats.poses.length} pose, ${variety.stats.motionPresets.length} preset grafis)`
+              : `${config.label} · masih ada ${variety.issues.filter((issue) => issue.severity === 'fix').length} catatan variasi: ${variety.issues.filter((issue) => issue.severity === 'fix').map((issue) => issue.message).join(' | ')}`,
+          );
           connectedCount += 1;
           connectedBin = result.claudeBin || connectedBin;
           input.onStatus?.('claude_connected', result.reason);
@@ -742,6 +1071,34 @@ export async function generateOptions(
         input.onStatus?.('claude_disconnected', result.reason);
         input.onStatus?.('fallback_local', `${config.label} memakai edit lokal deterministik karena Claude Code gagal.`);
       }
+    }
+
+    timeline = finalizeVisuals(timeline, {
+      scene,
+      directed: source === 'agent',
+      fps: timeline.fps || base.fps || 30,
+      variant: config.id,
+      prompt: brief,
+      // Both options share one narration, so the frame's language is the narration's language.
+      ...(voiceover ? { language: voiceover.language } : {}),
+      ...(openerBeats ? { narration: openerBeats } : {}),
+      ...(beatTimings.length ? { beats: beatTimings } : {}),
+      ...(voiceover ? { voiceEndFrame: Math.round(voiceover.durationSec * (timeline.fps || base.fps || 30)) } : {}),
+      ...(openerBeats?.hook || story?.title ? { opener: openerBeats?.hook || story?.title } : {}),
+      ...(projectLabel ? { subtext: projectLabel } : {}),
+    });
+    // Repair what would flicker on screen (overlapping captions, 3-frame text, duplicate cards).
+    const guarded = stabilizeTimeline(timeline);
+    timeline = guarded.timeline;
+    if (guarded.fixes.length) log('guard', config.label, `${config.label} · timeline dirapikan: ${guarded.fixes.join(', ')}`);
+    summary = `${summary} · scene ${scene.motif}`;
+    // The cast/rhythm guards can add layers to an AI Director timeline, so the reported counts must be
+    // the ones actually stored in the option.
+    if (source === 'agent') {
+      summary = `AI Director · ${(timelineDurationFrames(timeline) / (timeline.fps || 30)).toFixed(1)}s · ` +
+        `${timeline.tracks.video.length} clip${timeline.tracks.video.length === 1 ? '' : 's'} · ` +
+        `${timeline.tracks.captions.length} captions · ${timeline.tracks.motionGraphics.length} motion · ` +
+        `${timeline.tracks.cartoons.length} cartoon`;
     }
 
     const optionMs = Date.now() - optionStartedAt;
@@ -815,4 +1172,31 @@ export async function generateOptions(
   };
   await saveOptions(projectId, state);
   return state;
+}
+
+/**
+ * One generation per project at a time. `POST /options` starts the run and answers immediately, so a
+ * second request must join the running one instead of starting another Claude run on the same
+ * timeline. Kept on `globalThis` so a dev reload does not forget an in-flight run.
+ */
+const activeOptionsRuns: Map<string, Promise<OptionsState>> = ((
+  globalThis as typeof globalThis & { __optionsRuns?: Map<string, Promise<OptionsState>> }
+).__optionsRuns ??= new Map());
+
+export function isOptionsRunActive(projectId: string): boolean {
+  return activeOptionsRuns.has(projectId);
+}
+
+/** Start (or join) the background generation for a project. */
+export function startOptionsRun(
+  projectId: string,
+  input: Parameters<typeof generateOptions>[1],
+): Promise<OptionsState> {
+  const existing = activeOptionsRuns.get(projectId);
+  if (existing) return existing;
+  const run = generateOptions(projectId, input).finally(() => {
+    activeOptionsRuns.delete(projectId);
+  });
+  activeOptionsRuns.set(projectId, run);
+  return run;
 }

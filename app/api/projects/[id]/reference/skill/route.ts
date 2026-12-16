@@ -1,14 +1,20 @@
 import { NextRequest } from 'next/server';
 import { projectDir } from '@/lib/projects';
-import { analyzeVideoToSkill } from '@/lib/video-skill';
+import { readReference } from '@/lib/reference';
+import { isSkillRunActive, readSkillRun, startSkillRun } from '@/lib/video-skill';
 
 export const runtime = 'nodejs';
-export const maxDuration = 300;
+export const maxDuration = 600;
 
 /**
- * Analyze a reference video and save the learned style as a reusable skill.
- * Body: `{ path?: string }` — omit it to analyze the uploaded reference, or pass any
- * project-relative video path (e.g. `sources/clip.mp4`) to learn from that footage.
+ * Analyze a reference video with Claude Code (it reads ffmpeg-extracted frames) and save the learned
+ * style as a reusable skill + `.claude/skills/<slug>/SKILL.md`.
+ *
+ * The analysis takes minutes, so it runs as a background job: `POST` returns 202 immediately and the
+ * editor polls `GET` (a synchronous response would be cut by the reverse proxy's 60s timeout).
+ *
+ * Body: `{ path?: string }` — omit it to analyze the uploaded reference, or pass any project-relative
+ * video path (e.g. `sources/clip.mp4`) to learn from that footage.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -27,12 +33,32 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   const relativePath = typeof body.path === 'string' && body.path.trim() ? body.path.trim() : undefined;
-  try {
-    const result = await analyzeVideoToSkill(id, relativePath);
-    return Response.json({ ok: true, ...result });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = /belum ada video referensi|invalid|path must|not found|tidak ditemukan|enoent/i.test(message) ? 400 : 422;
-    return Response.json({ error: message }, { status });
+  if (!relativePath) {
+    const reference = await readReference(id).catch(() => null);
+    if (!reference?.path) {
+      return Response.json(
+        { error: 'Belum ada video referensi. Upload video referensi atau pilih footage project untuk dianalisis.' },
+        { status: 400 },
+      );
+    }
   }
+
+  if (isSkillRunActive(id)) {
+    return Response.json({ started: false, running: true, status: 'running' }, { status: 202 });
+  }
+  startSkillRun(id, relativePath);
+  return Response.json({ started: true, running: true, status: 'running' }, { status: 202 });
+}
+
+/** Poll the background analysis: frames read, current stage, final analysis/skill or the error. */
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  try {
+    projectDir(id);
+  } catch {
+    return Response.json({ error: 'Invalid project id.' }, { status: 400 });
+  }
+  const snapshot = await readSkillRun(id);
+  if (!snapshot) return Response.json({ status: 'idle', running: false });
+  return Response.json(snapshot);
 }

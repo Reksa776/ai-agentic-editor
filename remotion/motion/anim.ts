@@ -65,7 +65,7 @@ export function keyframedValue(
   });
 }
 
-export type OverlayMotion = OverlayTransform & { durationInFrames: number; preset?: string };
+export type OverlayMotion = OverlayTransform & { durationInFrames: number; preset?: string; /** Where the clip starts on the composition timeline (0 = the opening frame). */ startFrame?: number };
 
 /** Deterministic hash so a clip always animates the same way in preview and render. */
 function seedOf(value: string): number {
@@ -211,7 +211,10 @@ export function useOverlayMotion(clip: OverlayMotion): OverlayMotionState {
     y: baseY,
     scale: baseScale * (0.9 + 0.1 * clamp(entrance, 0, 1.15)) * scaleKick,
     rotation: baseRotation + rotationKick + Math.sin(t / 19) * 0.6,
-    opacity: clamp(baseOpacity * clamp(entrance, 0, 1) * exit, 0, 1),
+    // Only a layer that opens the video is already ~40% visible on frame 0 (so the thumbnail shows
+    // its text). Every later layer starts invisible and fades in with its entrance: a floor there made
+    // text pop up at 40% for a frame before it was due, which read as flicker.
+    opacity: clamp(baseOpacity * ((clip.startFrame === 0 ? 0.4 : 0) + (clip.startFrame === 0 ? 0.6 : 1) * clamp(entrance, 0, 1)) * exit, 0, 1),
     offsetX,
     offsetY,
     driftX,

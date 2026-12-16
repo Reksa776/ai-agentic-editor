@@ -1,7 +1,7 @@
-export type CaptionStyle = 'hormozi' | 'minimal';
+export type CaptionStyle = 'hormozi' | 'minimal' | 'cinematic';
 
 export interface VideoClip { id: string; src: string; startFrame: number; durationInFrames: number; trimStartFrame: number; trimEndFrame: number; scale: number; speed?: number; }
-export interface BrollClip { id: string; src: string; startFrame: number; durationInFrames: number; opacity: number; }
+export interface BrollClip { id: string; src: string; startFrame: number; durationInFrames: number; opacity: number; /** `hyperframes`: a rendered HyperFrames shot with its own camera, played as-is. */ source?: 'hyperframes'; }
 export interface CaptionClip { id: string; text: string; startFrame: number; durationInFrames: number; style: CaptionStyle; }
 export interface AudioClip { id: string; src: string; startFrame: number; durationInFrames: number; volume: number; kind?: 'music'|'sfx'|'voiceover'; }
 
@@ -40,7 +40,21 @@ export interface OverlayTransform {
 }
 
 /** `image` = full-frame still from the raw asset library; `sticker` = positioned transparent SVG/PNG. */
-export const MOTION_GRAPHIC_PRESETS = ['title', 'hook', 'callout', 'kinetic', 'progress', 'highlight', 'steps', 'wipe', 'zoom', 'image', 'sticker'] as const;
+export const MOTION_GRAPHIC_PRESETS = ['title', 'hook', 'callout', 'kinetic', 'progress', 'highlight', 'steps', 'wipe', 'zoom', 'image', 'sticker', 'scene'] as const;
+
+/**
+ * `scene` = full-frame painted environment (remotion/scene/Landscape.tsx): the place, the sky, the
+ * weather and an optional silhouette subject, drawn offline so a story brief gets its own world
+ * instead of a generic gradient plate.
+ */
+export const SCENE_SETTINGS = ['castle', 'mountains', 'forest', 'city', 'village', 'sea', 'desert', 'cave', 'sky', 'battlefield', 'interior', 'space', 'ruins', 'field'] as const;
+export type SceneSetting = (typeof SCENE_SETTINGS)[number];
+export const SCENE_MOODS = ['dawn', 'day', 'sunset', 'night', 'storm', 'blood', 'mist', 'golden'] as const;
+export type SceneMood = (typeof SCENE_MOODS)[number];
+export const SCENE_WEATHERS = ['none', 'rain', 'snow', 'embers', 'fog', 'lightning', 'stars', 'ash', 'fireflies'] as const;
+export type SceneWeather = (typeof SCENE_WEATHERS)[number];
+export const SCENE_SUBJECTS = ['none', 'knight', 'dragon', 'army', 'crowd', 'figure', 'birds', 'ship', 'king', 'horse-rider', 'tree'] as const;
+export type SceneSubject = (typeof SCENE_SUBJECTS)[number];
 export type MotionGraphicPreset = (typeof MOTION_GRAPHIC_PRESETS)[number];
 export type MotionGraphicAlign = 'left' | 'center' | 'right';
 export type MotionGraphicDirection = 'left' | 'right' | 'up' | 'down';
@@ -62,6 +76,11 @@ export interface MotionGraphicClip extends OverlayTransform {
   progress?: number;
   /** Optional custom transparent PNG/SVG layer in the project `assets/` folder. */
   src?: string;
+  /** `scene` preset: where, when and what stands in the painted environment. */
+  setting?: SceneSetting;
+  mood?: SceneMood;
+  weather?: SceneWeather;
+  subject?: SceneSubject;
 }
 
 export const CARTOON_PRESETS = ['character', 'prop', 'effect', 'popup'] as const;
@@ -100,6 +119,29 @@ export interface CartoonClip extends OverlayTransform {
   speechEndFrame?: number;
 }
 
+/**
+ * Procedural scene backdrop for footage-free scenes (and for the gaps between footage clips).
+ *
+ * The palette and drawing motif are derived from the brief's topic (`lib/scene.ts`) and rendered by
+ * `remotion/scene/SceneBackdrop.tsx` with slow parallax, so a vertical edit never opens on a flat,
+ * static gradient. Only hex colours and known motifs are stored, so an old/hand-edited timeline can
+ * never make the renderer throw.
+ */
+export const SCENE_MOTIFS = ['tech', 'money', 'health', 'fitness', 'food', 'travel', 'education', 'creative', 'business', 'default'] as const;
+export type SceneMotif = (typeof SCENE_MOTIFS)[number];
+
+export type SceneSpec = {
+  motif: SceneMotif;
+  /** Vertical background gradient, top → bottom. */
+  bg: [string, string];
+  /** Two glow colours for the drifting parallax orbs. */
+  glow: [string, string];
+  /** Accent used by the motif drawing and the light sweep. */
+  accent: string;
+  /** 0..1 variation seed: orb placement, drift phase and motif offset. */
+  seed: number;
+};
+
 export type TimelineTracks = {
   video: VideoClip[];
   broll: BrollClip[];
@@ -119,6 +161,8 @@ export interface Timeline {
   height: number;
   paths: { linuxRoot: string; clientRoot: string };
   tracks: TimelineTracks;
+  /** Animated, topic-derived backdrop. Missing on older timelines (renderer falls back). */
+  scene?: SceneSpec;
   updatedAt?: string;
 }
 
@@ -162,6 +206,23 @@ function normalizeTransform(raw: Record<string, unknown>): OverlayTransform {
   };
 }
 
+const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+const colour = (value: unknown, fallback: string): string =>
+  typeof value === 'string' && HEX_COLOUR.test(value.trim()) ? value.trim().toLowerCase() : fallback;
+
+function normalizeScene(raw: unknown): SceneSpec | undefined {
+  if (!isRecord(raw)) return undefined;
+  const bg = asArray(raw.bg);
+  const glow = asArray(raw.glow);
+  return {
+    motif: oneOf(SCENE_MOTIFS, raw.motif, 'default'),
+    bg: [colour(bg[0], '#141024'), colour(bg[1], '#06050d')],
+    glow: [colour(glow[0], '#8b5cf6'), colour(glow[1], '#22d3ee')],
+    accent: colour(raw.accent, '#c4b5fd'),
+    seed: clamp(finite(raw.seed, 0.5), 0, 1),
+  };
+}
+
 function normalizeMotionGraphic(raw: unknown): MotionGraphicClip | null {
   if (!isRecord(raw)) return null;
   const id = text(raw.id);
@@ -181,6 +242,10 @@ function normalizeMotionGraphic(raw: unknown): MotionGraphicClip | null {
     direction: oneOf(['left', 'right', 'up', 'down'] as const, raw.direction, 'right'),
     progress: clamp(finite(raw.progress, 1), 0, 1),
     ...(text(raw.src) ? { src: String(raw.src) } : {}),
+    ...(typeof raw.setting === 'string' ? { setting: oneOf(SCENE_SETTINGS, raw.setting, 'mountains') } : {}),
+    ...(typeof raw.mood === 'string' ? { mood: oneOf(SCENE_MOODS, raw.mood, 'night') } : {}),
+    ...(typeof raw.weather === 'string' ? { weather: oneOf(SCENE_WEATHERS, raw.weather, 'none') } : {}),
+    ...(typeof raw.subject === 'string' ? { subject: oneOf(SCENE_SUBJECTS, raw.subject, 'none') } : {}),
   };
 }
 
@@ -224,6 +289,7 @@ export function normalizeTimeline(input: unknown, projectId?: string): Timeline 
   const id = projectId ?? (typeof raw.projectId === 'string' ? raw.projectId : '');
   const fps = clamp(finite(raw.fps, 30), 1, 120);
   const paths = isRecord(raw.paths) ? raw.paths : {};
+  const scene = normalizeScene(raw.scene);
   return {
     projectId: id,
     name: typeof raw.name === 'string' && raw.name ? raw.name : id || 'Untitled',
@@ -234,6 +300,7 @@ export function normalizeTimeline(input: unknown, projectId?: string): Timeline 
       linuxRoot: typeof paths.linuxRoot === 'string' ? paths.linuxRoot : '',
       clientRoot: typeof paths.clientRoot === 'string' ? paths.clientRoot : '',
     },
+    ...(scene ? { scene } : {}),
     tracks: {
       video: asArray(tracks.video) as VideoClip[],
       broll: asArray(tracks.broll) as BrollClip[],

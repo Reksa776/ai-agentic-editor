@@ -60,11 +60,13 @@ export function Cartoon({ clip, resolveSrc }: Props) {
   };
 
   if (clip.preset === 'popup') {
+    // No placeholder copy: an empty popup renders nothing instead of a default "WOW!".
+    if (!clip.text?.trim()) return null;
     return (
       <div style={wrapper}>
         <ComicBurst effect={clip.effect || 'burst'} palette={palette} t={motion.t} size={unit * 0.42} />
         <SpeechBubble
-          text={clip.text || 'WOW!'}
+          text={clip.text}
           subtext={clip.subtext}
           palette={palette}
           unit={unit}
@@ -180,10 +182,18 @@ function Character({ clip, palette, t, frame, fps, unit, enter }: {
   const rightArm = pose === 'run' ? Math.sin(t / 5) * 55 : waveArm;
   const legSwing = pose === 'run' ? Math.sin(t / 5) * 24 : pose === 'jump' ? -18 : pose === 'celebrate' ? -6 : 0;
   const bolt = clip.character === 'zap';
+  // Continuous locomotion: even a held pose drifts, leans and steps inside its own column. Without
+  // this a character clip that spans several seconds reads as one frozen drawing between cuts.
+  const travel = pose === 'run' ? Math.sin(t / 12) * 16
+    : pose === 'jump' ? Math.sin(t / 26) * 5
+      : Math.sin(t / 34) * 6;
+  const lean = pose === 'run' ? 4 : pose === 'celebrate' ? Math.sin(t / 18) * 2 : 0;
 
   return (
-    <div style={{ position: 'relative', width: unit * 0.5, height: unit * 0.62, transform: `translateY(${hop - (1 - entrance) * 20}px) rotate(${sway}deg) scale(${1 / squash}, ${squash})` }}>
-      {clip.effect === 'impact' ? <ImpactBanner palette={palette} unit={unit} t={t} text={clip.subtext || clip.text || 'BOOM!'} /> : null}
+    <div style={{ position: 'relative', width: unit * 0.5, height: unit * 0.62, transform: `translate(${travel}px, ${hop - (1 - entrance) * 20}px) rotate(${sway + lean}deg) scale(${1 / squash}, ${squash})` }}>
+      {clip.effect === 'impact' && (clip.subtext || clip.text)
+        ? <ImpactBanner palette={palette} unit={unit} t={t} text={clip.subtext || clip.text!} />
+        : null}
       {pose === 'celebrate' ? <CelebrationSparks palette={palette} unit={unit} t={t} /> : null}
       <svg viewBox="0 0 240 340" width="100%" height="100%" style={{ overflow: 'visible', filter: 'drop-shadow(0 12px 20px rgba(0,0,0,.35))' }}>
         <ellipse cx="120" cy="316" rx={58 - hop * 0.25} ry="12" fill="rgba(0,0,0,.22)" />

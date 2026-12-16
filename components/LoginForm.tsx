@@ -37,10 +37,10 @@ export default function LoginForm({ devCredentials }: { devCredentials: { email:
 
   return (
     <form onSubmit={submit} className="panel w-full max-w-md p-7">
-      <p className="mb-1 text-xs uppercase tracking-[0.35em] text-violet-400">Agentic Video Studio</p>
-      <h1 className="mb-1 text-2xl font-bold">Sign in to edit</h1>
-      <p className="muted mb-6 text-sm">The editor workspace, media, timelines and AI actions require a signed-in session.</p>
-      <label className="mb-4 block text-xs font-medium">
+      <p className="mb-3 text-sm font-medium text-blue-400">Video Studio</p>
+      <h1 className="hero-title mb-3" style={{ fontSize: "2.5rem" }}>Selamat datang <span className="hero-accent">kembali.</span></h1>
+      <p className="muted mb-8 text-base">Masuk untuk mulai membuat video dengan AI.</p>
+      <label className="mb-5 block text-base font-medium">
         Email
         <input
           type="email"
@@ -48,10 +48,10 @@ export default function LoginForm({ devCredentials }: { devCredentials: { email:
           required
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
+          className="mt-2 w-full border border-slate-700 bg-slate-950 px-4 py-3 text-base"
         />
       </label>
-      <label className="mb-4 block text-xs font-medium">
+      <label className="mb-5 block text-base font-medium">
         Password
         <input
           type="password"
@@ -59,12 +59,12 @@ export default function LoginForm({ devCredentials }: { devCredentials: { email:
           required
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
+          className="mt-2 w-full border border-slate-700 bg-slate-950 px-4 py-3 text-base"
         />
       </label>
       {error && <p role="alert" className="mb-3 rounded-lg border border-red-900 bg-red-950/60 p-2 text-xs text-red-300">{error}</p>}
-      <button type="submit" disabled={busy} className="w-full rounded-lg bg-violet-600 px-4 py-2.5 text-sm font-semibold hover:bg-violet-500 disabled:opacity-50">
-        {busy ? 'Signing in…' : 'Sign in'}
+      <button type="submit" disabled={busy} className="w-full bg-blue-600 px-4 py-3.5 text-lg font-semibold text-white hover:bg-blue-500 disabled:opacity-50">
+        {busy ? 'Masuk…' : 'Masuk'}
       </button>
       {devCredentials && (
         <div className="mt-5 rounded-lg border border-amber-900/70 bg-amber-950/30 p-3 text-xs text-amber-200">

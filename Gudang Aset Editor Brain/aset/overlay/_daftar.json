@@ -1,0 +1,388 @@
+[
+{
+"file": "overlay/film-grain-halus.mp4",
+"nama": "film-grain-halus",
+"kata": [
+"film grain",
+"butiran",
+"sinematik",
+"halus"
+],
+"cara": "taro di atas video, blend Overlay / Soft Light, loop"
+},
+{
+"file": "overlay/film-grain-sedang.mp4",
+"nama": "film-grain-sedang",
+"kata": [
+"film grain",
+"butiran",
+"sinematik",
+"sedang"
+],
+"cara": "taro di atas video, blend Overlay / Soft Light, loop"
+},
+{
+"file": "overlay/film-grain-kasar.mp4",
+"nama": "film-grain-kasar",
+"kata": [
+"film grain",
+"butiran",
+"sinematik",
+"kasar"
+],
+"cara": "taro di atas video, blend Overlay / Soft Light, loop"
+},
+{
+"file": "overlay/film-grain-halus-warna.mp4",
+"nama": "film-grain-halus-warna",
+"kata": [
+"film grain",
+"butiran",
+"sinematik",
+"halus-warna"
+],
+"cara": "taro di atas video, blend Overlay / Soft Light, loop"
+},
+{
+"file": "overlay/film-grain-sedang-warna.mp4",
+"nama": "film-grain-sedang-warna",
+"kata": [
+"film grain",
+"butiran",
+"sinematik",
+"sedang-warna"
+],
+"cara": "taro di atas video, blend Overlay / Soft Light, loop"
+},
+{
+"file": "overlay/film-grain-kasar-warna.mp4",
+"nama": "film-grain-kasar-warna",
+"kata": [
+"film grain",
+"butiran",
+"sinematik",
+"kasar-warna"
+],
+"cara": "taro di atas video, blend Overlay / Soft Light, loop"
+},
+{
+"file": "overlay/light-leak-hangat-diagonal.mp4",
+"nama": "light-leak-hangat-diagonal",
+"kata": [
+"light leak",
+"cahaya",
+"hangat",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/light-leak-hangat-samping.mp4",
+"nama": "light-leak-hangat-samping",
+"kata": [
+"light leak",
+"cahaya",
+"hangat",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/light-leak-pink-diagonal.mp4",
+"nama": "light-leak-pink-diagonal",
+"kata": [
+"light leak",
+"cahaya",
+"pink",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/light-leak-pink-samping.mp4",
+"nama": "light-leak-pink-samping",
+"kata": [
+"light leak",
+"cahaya",
+"pink",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/light-leak-biru-diagonal.mp4",
+"nama": "light-leak-biru-diagonal",
+"kata": [
+"light leak",
+"cahaya",
+"biru",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/light-leak-biru-samping.mp4",
+"nama": "light-leak-biru-samping",
+"kata": [
+"light leak",
+"cahaya",
+"biru",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/light-leak-ungu-diagonal.mp4",
+"nama": "light-leak-ungu-diagonal",
+"kata": [
+"light leak",
+"cahaya",
+"ungu",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/light-leak-ungu-samping.mp4",
+"nama": "light-leak-ungu-samping",
+"kata": [
+"light leak",
+"cahaya",
+"ungu",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/light-leak-emas-diagonal.mp4",
+"nama": "light-leak-emas-diagonal",
+"kata": [
+"light leak",
+"cahaya",
+"hangat",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/light-leak-emas-samping.mp4",
+"nama": "light-leak-emas-samping",
+"kata": [
+"light leak",
+"cahaya",
+"hangat",
+"dreamy"
+],
+"cara": "taro di atas video, blend Screen"
+},
+{
+"file": "overlay/debu-goresan-tipis.mp4",
+"nama": "debu-goresan-tipis",
+"kata": [
+"debu",
+"goresan",
+"film lama",
+"vintage",
+"tipis"
+],
+"cara": "taro di atas video, blend Screen, loop"
+},
+{
+"file": "overlay/debu-goresan-sedang.mp4",
+"nama": "debu-goresan-sedang",
+"kata": [
+"debu",
+"goresan",
+"film lama",
+"vintage",
+"sedang"
+],
+"cara": "taro di atas video, blend Screen, loop"
+},
+{
+"file": "overlay/debu-goresan-tebal.mp4",
+"nama": "debu-goresan-tebal",
+"kata": [
+"debu",
+"goresan",
+"film lama",
+"vintage",
+"tebal"
+],
+"cara": "taro di atas video, blend Screen, loop"
+},
+{
+"file": "overlay/vignette-halus.png",
+"nama": "vignette-halus",
+"kata": [
+"vignette",
+"pinggir gelap",
+"fokus tengah",
+"halus"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/vignette-sedang.png",
+"nama": "vignette-sedang",
+"kata": [
+"vignette",
+"pinggir gelap",
+"fokus tengah",
+"sedang"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/vignette-kuat.png",
+"nama": "vignette-kuat",
+"kata": [
+"vignette",
+"pinggir gelap",
+"fokus tengah",
+"kuat"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/vignette-oval.png",
+"nama": "vignette-oval",
+"kata": [
+"vignette",
+"pinggir gelap",
+"fokus tengah",
+"oval"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-putih-bulet.png",
+"nama": "bingkai-putih-bulet",
+"kata": [
+"bingkai",
+"frame",
+"putih",
+"bersih"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-hitam-tebal.png",
+"nama": "bingkai-hitam-tebal",
+"kata": [
+"bingkai",
+"frame",
+"hitam",
+"tebal"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-neon-lime.png",
+"nama": "bingkai-neon-lime",
+"kata": [
+"bingkai",
+"frame",
+"neon",
+"nyala",
+"lime"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-neon-pink.png",
+"nama": "bingkai-neon-pink",
+"kata": [
+"bingkai",
+"frame",
+"neon",
+"nyala",
+"pink"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-neon-biru.png",
+"nama": "bingkai-neon-biru",
+"kata": [
+"bingkai",
+"frame",
+"neon",
+"nyala",
+"biru"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-rec-kamera.png",
+"nama": "bingkai-rec-kamera",
+"kata": [
+"bingkai",
+"frame",
+"REC",
+"kamera",
+"vlog",
+"rekaman"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-sudut-fokus.png",
+"nama": "bingkai-sudut-fokus",
+"kata": [
+"bingkai",
+"frame",
+"fokus",
+"viewfinder",
+"sudut"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-grid-3x3.png",
+"nama": "bingkai-grid-3x3",
+"kata": [
+"bingkai",
+"frame",
+"grid",
+"rule of thirds"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-pita-sinema.png",
+"nama": "bingkai-pita-sinema",
+"kata": [
+"bingkai",
+"frame",
+"letterbox",
+"sinema",
+"pita hitam"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-film-strip.png",
+"nama": "bingkai-film-strip",
+"kata": [
+"bingkai",
+"frame",
+"film",
+"seluloid",
+"vintage"
+],
+"cara": "taro di atas video (PNG transparan)"
+},
+{
+"file": "overlay/bingkai-polaroid.png",
+"nama": "bingkai-polaroid",
+"kata": [
+"bingkai",
+"frame",
+"polaroid",
+"foto",
+"kenangan"
+],
+"cara": "taro di atas video (PNG transparan)"
+}
+]

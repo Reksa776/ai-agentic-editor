@@ -77,7 +77,7 @@ export const SLOW_EXPLAINER: StylePresetSpec = {
   },
   narration: { pace: 'calm', rate: 0.94, maxWordsPerSentence: 14 },
   direction: [
-    'Style preset: slow explainer / long take (~5 visual beats per minute). Follow it strictly.',
+    'Style reference: slow explainer / long take (~5 visual beats per minute). Use its tempo and calm tone as a starting point; adapt it when the brief needs a different shape.',
     '- Hold each visual for 10-14 seconds. No wipe/zoom transitions and at most one new overlay per beat; small measured pauses between points are part of the style.',
     '- Open with one clean title card that reveals smoothly (soft fade/rise, no spin, no slide) and then holds while the narration starts.',
     '- Mark each main point with a highlight marker on its own beat, one point at a time, and keep every layer inside y 14-72.',

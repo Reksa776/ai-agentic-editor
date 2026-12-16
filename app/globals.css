@@ -1,2 +1,142 @@
 @import "tailwindcss";
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#090b10;color:#e8ebf2;font-family:Inter,ui-sans-serif,system-ui,sans-serif}.panel{background:#11151d;border:1px solid #242b38;border-radius:12px}.muted{color:#9099aa}
+
+/*
+ * Light, airy theme (Antigravity-style landing page): white canvas, large rounded cards, big type,
+ * pill buttons and one blue accent.
+ *
+ * The existing `slate-*` classes are re-pointed to an INVERTED light scale (950 = white … 50 = ink),
+ * so every old `bg-slate-950 / text-slate-300 / border-slate-700` flips to the light theme without
+ * touching each component. Status colours are re-tinted the same way (dark-mode 950/900 → soft tints,
+ * 300/200 text → readable deep tones).
+ */
+@theme {
+  --color-slate-50: #0d1226;
+  --color-slate-100: #1a2038;
+  --color-slate-200: #2b3350;
+  --color-slate-300: #3d4766;
+  --color-slate-400: #525d7c;
+  --color-slate-500: #66718f;
+  --color-slate-600: #b9c1d6;
+  --color-slate-700: #dbe0ee;
+  --color-slate-800: #eceff7;
+  --color-slate-900: #f5f7fc;
+  --color-slate-950: #ffffff;
+
+  --color-blue-950: #eaf1ff;
+  --color-blue-800: #bcd2fb;
+  --color-blue-700: #8db4f8;
+  --color-blue-400: #3b6cf6;
+  --color-blue-300: #2a5bd7;
+  --color-blue-200: #2149ad;
+  --color-blue-100: #1b3b8a;
+  --color-red-950: #fdecec;
+  --color-red-900: #f5b5b5;
+  --color-red-300: #c42b2b;
+  --color-red-200: #a11d1d;
+  --color-amber-950: #fff6e5;
+  --color-amber-900: #f3d49a;
+  --color-amber-700: #d9a23a;
+  --color-amber-300: #a85a05;
+  --color-amber-200: #8a4a05;
+  --color-amber-100: #6e3a05;
+  --color-emerald-300: #057a55;
+  --color-emerald-200: #046245;
+  --color-emerald-50: #ffffff;
+  --color-emerald-800: #9bdcc0;
+  --color-sky-950: #eaf6ff;
+  --color-sky-900: #b6dcf5;
+  --color-sky-800: #d3ebfb;
+  --color-sky-300: #0b6aa8;
+  --color-sky-200: #0a5a90;
+  --color-sky-100: #08486f;
+  --color-rose-300: #c0213f;
+  --color-rose-800: #f1b3bf;
+  --color-teal-300: #0f766e;
+
+  /* Bigger type everywhere: the old text-xs/sm were 12/14px. */
+  --text-xs: 0.9375rem;
+  --text-xs--line-height: 1.5rem;
+  --text-sm: 1.0625rem;
+  --text-sm--line-height: 1.65rem;
+  --text-base: 1.1875rem;
+  --text-base--line-height: 1.8rem;
+  --text-lg: 1.375rem;
+  --text-xl: 1.625rem;
+  --text-2xl: 2rem;
+  --font-sans: "Google Sans", "Plus Jakarta Sans", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background:
+    radial-gradient(900px 480px at 85% -10%, #dfe9ff 0%, rgba(223, 233, 255, 0) 70%),
+    radial-gradient(700px 420px at 0% 0%, #f1e8ff 0%, rgba(241, 232, 255, 0) 65%),
+    #ffffff;
+  background-attachment: fixed;
+  color: #1a2038;
+  font-family: var(--font-sans);
+  font-size: 17px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.panel {
+  background: #ffffff;
+  border: 1px solid #e3e7f2;
+  border-radius: 28px;
+  box-shadow: 0 1px 2px rgba(20, 30, 70, 0.04), 0 12px 40px -16px rgba(40, 60, 140, 0.18);
+}
+.muted { color: #66718f; }
+
+/* Hero (landing-page style headline). */
+.hero-title {
+  font-size: clamp(2.25rem, 5vw, 3.75rem);
+  line-height: 1.08;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: #0d1226;
+}
+.hero-accent {
+  background: linear-gradient(90deg, #3b6cf6 0%, #8b5cf6 55%, #ec6ab0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Pill controls, generous hit targets. */
+button, a[class*="rounded"] { border-radius: 9999px; }
+button:not(.dense-ui button) { min-height: 44px; }
+button, summary { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .1s ease; }
+button:not(:disabled):active { transform: scale(0.98); }
+button.bg-blue-600 { box-shadow: 0 8px 20px -8px rgba(59, 108, 246, 0.65); }
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select {
+  border-radius: 16px;
+  min-height: 46px;
+}
+textarea { border-radius: 20px; }
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea {
+  color: #1a2038;
+  background: #ffffff;
+  border-color: #d5dbec;
+}
+input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus-visible {
+  outline: 3px solid rgba(59, 108, 246, 0.35);
+  outline-offset: 2px;
+}
+::placeholder { color: #8e98b3; }
+
+/* Compact areas (timeline editor) keep tight controls. */
+.dense-ui button { min-height: 0; }
+.dense-ui { font-size: 15px; }
+
+details > summary { list-style: none; cursor: pointer; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary .chev { transition: transform .15s ease; }
+details[open] > summary .chev { transform: rotate(90deg); }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #cdd4e8; border-radius: 10px; }
+::-webkit-scrollbar-track { background: transparent; }

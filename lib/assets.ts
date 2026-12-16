@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import { projectFilePath } from './projects';
 import { resolveFfmpegTools } from './executables';
+import type { StoryCue } from './story';
 
 /**
  * Raw asset library (SFX, overlay stickers, background images).
@@ -168,16 +169,32 @@ export async function writeAssetManifest(manifest: RawAssetManifest): Promise<Ra
   return next;
 }
 
-/** WAV `data` size → seconds, so a generated/added sound needs no ffprobe. */
+/**
+ * WAV `data` size → seconds, so a generated/added sound needs no ffprobe. Chunks are walked instead
+ * of assuming data starts at byte 40: files written by ffmpeg carry a LIST/INFO chunk before it.
+ */
 function wavDurationFromHeader(header: Buffer): number {
   if (header.length < 44 || header.toString('ascii', 0, 4) !== 'RIFF' || header.toString('ascii', 8, 12) !== 'WAVE') return 0;
-  const channels = header.readUInt16LE(22);
-  const sampleRate = header.readUInt32LE(24);
-  const bitsPerSample = header.readUInt16LE(34);
-  const dataSize = header.readUInt32LE(40);
-  const bytesPerSecond = sampleRate * channels * (bitsPerSample / 8);
-  if (!bytesPerSecond || !dataSize) return 0;
-  return dataSize / bytesPerSecond;
+  let offset = 12;
+  let bytesPerSecond = 0;
+  let guard = 0;
+  while (offset + 8 <= header.length && guard < 32) {
+    guard += 1;
+    const id = header.toString('ascii', offset, offset + 4);
+    const size = header.readUInt32LE(offset + 4);
+    if (id === 'fmt ' && offset + 8 + 16 <= header.length) {
+      const channels = header.readUInt16LE(offset + 10);
+      const sampleRate = header.readUInt32LE(offset + 12);
+      const bitsPerSample = header.readUInt16LE(offset + 22);
+      bytesPerSecond = sampleRate * channels * (bitsPerSample / 8);
+    } else if (id === 'data') {
+      return bytesPerSecond > 0 ? size / bytesPerSecond : 0;
+    }
+    // Odd-sized chunks are padded to an even boundary.
+    offset += 8 + size + (size % 2);
+    if (size === 0) break;
+  }
+  return 0;
 }
 
 async function probeDuration(file: string): Promise<number> {
@@ -362,7 +379,27 @@ export type RawAssetPlanInput = {
   variant: 'opsi-1' | 'opsi-2';
   pacing?: 'standard' | 'slow';
   hasFootage: boolean;
+  /** Beat-aligned hit points from `storyCues`; when present they replace the fixed percentages. */
+  cues?: StoryCue[];
 };
+
+/** Newest user-uploaded overlay (tag `upload`), or the one whose name the brief mentions. */
+async function pickUploadedOverlay(manifest: RawAssetManifest, brief: string): Promise<RawAsset | undefined> {
+  const uploads = manifest.assets.filter((asset) => asset.kind === 'overlay' && asset.tags.includes('upload'));
+  if (!uploads.length) return undefined;
+  const text = brief.toLowerCase();
+  const named = uploads.find((asset) => {
+    const words = [asset.label, ...asset.tags.filter((tag) => !['upload', 'overlay', 'sticker', 'sticker-3d'].includes(tag))]
+      .join(' ').toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 4 && !/^\d+$/.test(word));
+    return words.some((word) => text.includes(word));
+  });
+  if (named) return named;
+  const dated = await Promise.all(uploads.map(async (asset) => ({
+    asset,
+    mtime: (await fs.stat(path.join(rawAssetLibraryRoot(), asset.file)).catch(() => null))?.mtimeMs ?? 0,
+  })));
+  return dated.sort((a, b) => b.mtime - a.mtime)[0]?.asset;
+}
 
 /**
  * Choose the raw assets that fit this option's beats and stage them in the project.
@@ -391,16 +428,28 @@ export async function planRawAssets(input: RawAssetPlanInput): Promise<RawAssetP
     staged.push({ asset, startSec: Math.max(0, startSec), volume });
   };
 
-  addSfx('intro', 0, 0.4);
-  if (duration >= 8) addSfx('ambient', 0, 0.14);
-  if (slow) {
-    addSfx('accent', duration * 0.45, 0.32);
-    addSfx('punchline', Math.max(0.8, duration - 5.2), 0.4);
+  if (input.cues?.length) {
+    // Every hit lands on a spoken beat, so the mix follows the voice over instead of a percentage
+    // of the runtime. The cue list is already ordered and deduped by `storyCues`.
+    for (const cue of input.cues) {
+      if (cue.atSec >= duration - 0.3) continue;
+      const asset = pickRawAsset(manifest, { kind: 'sfx', role: cue.role, seed: seed + staged.length });
+      if (!asset) continue;
+      if (staged.some((entry) => entry.asset.id === asset.id && Math.abs(entry.startSec - cue.atSec) < 0.5)) continue;
+      staged.push({ asset, startSec: Math.max(0, cue.atSec), volume: cue.volume });
+    }
   } else {
-    addSfx('accent', duration * 0.4, 0.42);
-    // A light notice only on a long standard edit; at most four hits keeps the mix readable.
-    if (duration >= 20) addSfx('notice', duration * 0.62, 0.28);
-    addSfx('punchline', Math.max(0.8, duration * 0.82), 0.38);
+    addSfx('intro', 0, 0.4);
+    if (duration >= 8) addSfx('ambient', 0, 0.14);
+    if (slow) {
+      addSfx('accent', duration * 0.45, 0.32);
+      addSfx('punchline', Math.max(0.8, duration - 5.2), 0.4);
+    } else {
+      addSfx('accent', duration * 0.4, 0.42);
+      // A light notice only on a long standard edit; at most four hits keeps the mix readable.
+      if (duration >= 20) addSfx('notice', duration * 0.62, 0.28);
+      addSfx('punchline', Math.max(0.8, duration * 0.82), 0.38);
+    }
   }
 
   const sfx: PlannedSfx[] = [];
@@ -416,9 +465,17 @@ export async function planRawAssets(input: RawAssetPlanInput): Promise<RawAssetP
     });
   }
 
-  const stickerAsset = pickRawAsset(manifest, { kind: 'overlay', role: 'sticker', seed });
+  // A file the user uploaded themselves (logo, product shot) always wins over a random library
+  // sticker: a brief mention of its name picks it, otherwise the newest upload is used. The
+  // fallback pool is the small hand-made sticker set, not the 1,600 3D emoji of the asset pack.
+  const stickerAsset = (await pickUploadedOverlay(manifest, input.brief))
+    ?? pickRawAsset({ ...manifest, assets: manifest.assets.filter((asset) => asset.kind !== 'overlay' || asset.category === 'sticker') }, { kind: 'overlay', role: 'sticker', seed });
   const sticker = stickerAsset ? { asset: stickerAsset, src: await materializeRawAsset(input.projectId, stickerAsset) } : undefined;
-  const backdropAsset = input.hasFootage ? undefined : pickRawAsset(manifest, { kind: 'image', role: 'backdrop', seed });
+  // Only a real, user-supplied plate is used. The bundled "backdrop" images are flat gradients, and
+  // the topic-derived animated scene (`lib/scene.ts`) is a better background than any of them — using
+  // the gradient plate would paint over it and bring the template look back.
+  const candidatePlate = input.hasFootage ? undefined : pickRawAsset(manifest, { kind: 'image', role: 'backdrop', seed });
+  const backdropAsset = candidatePlate && candidatePlate.generated !== true ? candidatePlate : undefined;
   const backdrop = backdropAsset ? { asset: backdropAsset, src: await materializeRawAsset(input.projectId, backdropAsset) } : undefined;
 
   return {
@@ -445,6 +502,7 @@ export function rawAssetPromptNote(plan: RawAssetPlan): string | null {
     `Raw assets are already available in this project: ${parts.join('; ')}.`,
     'Call list_raw_assets for the full catalog (tags/category/durationSec).',
     'Add at most 3 SFX with add_sfx on the hook, the middle point and the punchline at volume 0.3-0.5 so the narration stays on top, never past the timeline end.',
+    plan.sticker?.asset.tags.includes('upload') ? `The user uploaded "${plan.sticker.asset.label}" on purpose (logo/product): it MUST appear on screen, large enough to read, for at least 2 seconds.` : '',
     plan.sticker ? `Place the sticker with add_motion_graphic (preset "sticker", assetFilename "${plan.sticker.src}") inside the y 14-72 safe zone.` : '',
   ].filter(Boolean).join(' ');
 }

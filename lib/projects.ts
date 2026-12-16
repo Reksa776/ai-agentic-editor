@@ -106,7 +106,7 @@ export async function listSources(id:string):Promise<SourceFile[]>{
   }
   await walk(root,'',0);
   // Hide the reference clip and generated renders from the raw-footage list.
-  return results.filter(file=>!file.path.startsWith('capcut-draft/')&&!file.path.startsWith('reference/')&&!file.path.startsWith('outputs/')&&file.path!=='output.mp4');
+  return results.filter(file=>!file.path.startsWith('capcut-draft/')&&!file.path.startsWith('reference/')&&!file.path.startsWith('editor-brain/')&&!file.path.startsWith('outputs/')&&file.path!=='output.mp4');
 }
 
 export async function toClientPath(id:string,p:string,targetOS:ClientOS='windows'){
@@ -118,4 +118,17 @@ export async function toClientPath(id:string,p:string,targetOS:ClientOS='windows
   return targetOS==='windows' && !clientRoot.startsWith('/')
     ? `${clientRoot.replaceAll('/','\\')}\\${rel.replaceAll('/','\\')}`
     : `${clientRoot}/${rel}`;
+}
+
+
+/** Delete a whole project folder (timeline, footage, renders, voice over). Returns false when it does not exist. */
+export async function deleteProject(id:string):Promise<boolean>{
+  const dir=projectDir(id);
+  if(path.resolve(dir)===path.resolve(BASE)) throw new Error('Invalid project id');
+  const stat=await fs.stat(dir).catch(()=>null);
+  if(!stat?.isDirectory()) return false;
+  // Only real projects (they always have a timeline.json) are removable through the API.
+  await fs.access(path.join(dir,'timeline.json'));
+  await fs.rm(dir,{recursive:true,force:true});
+  return true;
 }

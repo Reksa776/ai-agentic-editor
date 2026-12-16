@@ -5,13 +5,28 @@ import { normalizeTimeline, type Timeline } from '@/types/timeline';
 import HeaderBar from './editor/HeaderBar';
 import ReferencePanel from './editor/ReferencePanel';
 import SourcesPanel from './editor/SourcesPanel';
+import AssetUploadPanel from './editor/AssetUploadPanel';
+import Icon from './editor/Icon';
+
+import EditorBrainEdit from './editor/EditorBrainEdit';
 import PromptPanel from './editor/PromptPanel';
 import OptionsPanel from './editor/OptionsPanel';
 import TimelinePanel from './editor/TimelinePanel';
+import ClaudeLog, { type RawLogEvent } from './editor/ClaudeLog';
 import type {
-  AgentAvailability, AgentStatus, ChatMessage, ClipSelection, EditOption, OptionsState, ProjectSummary, ReferenceNotes, Skill, SourceFile, VideoStyleAnalysis, VoiceOverSettings,
+  AgentAvailability, AgentStatus, ClipSelection, EditOption, OptionsState, ProjectSummary, ReferenceNotes, Skill, SkillRunSnapshot, SourceFile, VideoStyleAnalysis, VoiceOverSettings,
 } from './editor/types';
 import type { StylePreset } from '@/lib/style-presets';
+
+function StepTitle({ n, title, hint }: { n: number; title: string; hint: string }) {
+  return (
+    <div className="mb-6 text-center">
+      <span className="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-full bg-blue-600 text-base font-semibold text-white">{n}</span>
+      <h2 className="text-3xl font-semibold tracking-tight">{title}</h2>
+      <p className="muted mx-auto mt-2 max-w-xl text-base">{hint}</p>
+    </div>
+  );
+}
 
 const emptyTimeline = (id: string): Timeline => ({
   projectId: id,
@@ -23,33 +38,6 @@ const emptyTimeline = (id: string): Timeline => ({
   tracks: { video: [], broll: [], captions: [], audio: [], motionGraphics: [], cartoons: [] },
 });
 
-function message(role: ChatMessage['role'], text: string): ChatMessage {
-  return { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, role, text, at: new Date().toISOString() };
-}
-
-/** Turn Claude stream-json / agent-log entries into one readable log line. */
-function formatAgentLog(entry: unknown): string {
-  if (!entry) return '';
-  if (typeof entry === 'string') return entry.slice(0, 600);
-  const value = entry as any;
-  if (typeof value.text === 'string') return value.text.slice(0, 600);
-  if (typeof value.message === 'string') return value.message.slice(0, 600);
-  if (Array.isArray(value.message?.content)) {
-    const text = value.message.content.map((part: any) => (typeof part?.text === 'string' ? part.text : '')).filter(Boolean).join(' ');
-    if (text) return text.slice(0, 600);
-  }
-  if (value.type === 'result') {
-    const result = typeof value.result === 'string' ? value.result : value.subtype || value.status || '';
-    return `result${result ? `: ${String(result).slice(0, 500)}` : ''}`;
-  }
-  if (typeof value.type === 'string') return value.type.slice(0, 200);
-  try {
-    return JSON.stringify(entry).slice(0, 300);
-  } catch {
-    return '';
-  }
-}
-
 /**
  * Option timelines come back from disk, the agent, or the local builder. Normalize them before they
  * reach the panel so a legacy/partial timeline can never blank out the whole results section.
@@ -58,7 +46,32 @@ function withTimelines(options: EditOption[] | undefined | null, projectId: stri
   return (options || []).map((option) => ({ ...option, timeline: normalizeTimeline(option.timeline, projectId) }));
 }
 
-export default function Editor({ user }: { user: { email: string; name?: string } }) {
+const GENERATION_POLL_MS = 3_000;
+/** How long the UI waits for a background generation before giving up on polling (the run continues). */
+const GENERATION_WAIT_MS = 30 * 60 * 1000;
+
+/**
+ * `POST /options` answers 202 straight away and generation continues server-side, so the client waits
+ * on the saved state instead of holding an HTTP request open (which a reverse proxy would cut at 60s).
+ */
+async function waitForSavedOptions(projectId: string, onProgress: (message: string) => void): Promise<OptionsState | null> {
+  const waitStartedAt = Date.now();
+  let attempts = 0;
+  while (Date.now() - waitStartedAt < GENERATION_WAIT_MS) {
+    await new Promise((resolve) => setTimeout(resolve, attempts === 0 ? 1_500 : GENERATION_POLL_MS));
+    attempts += 1;
+    const saved = await api<OptionsState>(`/api/projects/${projectId}/options`).catch(() => null);
+    if (!saved) continue;
+    if (saved.agentStatus !== 'claude_generating') return saved;
+    if (attempts % 5 === 0) {
+      const elapsed = Math.round((Date.now() - waitStartedAt) / 1000);
+      onProgress(`Masih berjalan (${elapsed} detik)…`);
+    }
+  }
+  return null;
+}
+
+export default function Editor({ user, initialProjectId = '' }: { user: { email: string; name?: string }; initialProjectId?: string }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [projectId, setProjectId] = useState('');
@@ -69,8 +82,9 @@ export default function Editor({ user }: { user: { email: string; name?: string 
   const [skills, setSkills] = useState<Skill[]>([]);
   const [activeSkillIds, setActiveSkillIds] = useState<string[]>([]);
   const [selectedSource, setSelectedSource] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([message('assistant', 'Footage opsional: upload lalu proses ke timeline, atau langsung kirim instruksi untuk video animasi kartun tanpa klip. Saya akan menyiapkan Opsi 1 dan Opsi 2 lengkap dengan motion graphic, animasi kartun, dan voice over.')]);
   const [useAgent, setUseAgent] = useState(true);
+  const [editMode, setEditMode] = useState<'custom' | 'numbered'>('custom');
+  const [direction, setDirection] = useState('');
   const [voiceover, setVoiceover] = useState<VoiceOverSettings>({ enabled: true, language: 'id', style: 'hangat', script: '' });
   const [stylePreset, setStylePreset] = useState<StylePreset>('auto');
   const [status, setStatus] = useState('Memuat…');
@@ -78,7 +92,7 @@ export default function Editor({ user }: { user: { email: string; name?: string 
   const [generationStatus, setGenerationStatus] = useState('');
   const [agentStatus, setAgentStatus] = useState<AgentStatus>('idle');
   const [agentReason, setAgentReason] = useState('');
-  const [agentLogs, setAgentLogs] = useState<string[]>([]);
+  const [logEvents, setLogEvents] = useState<RawLogEvent[]>([]);
   const [exportStatus, setExportStatus] = useState('');
   const [busyReference, setBusyReference] = useState(false);
   const [busyReferenceSkill, setBusyReferenceSkill] = useState(false);
@@ -122,10 +136,13 @@ export default function Editor({ user }: { user: { email: string; name?: string 
       try {
         const [loadedProjects] = await Promise.all([refreshProjects(), refreshSkills()]);
         if (cancelled) return;
-        const stored = typeof window !== 'undefined' ? window.localStorage.getItem('ai-editor-project') : null;
-        const next = loadedProjects.find((project) => project.id === stored)?.id || loadedProjects[0]?.id || '';
+        // The project comes from the URL (/project/<id>); an unknown or deleted id goes back to the project menu.
+        const next = loadedProjects.find((project) => project.id === initialProjectId)?.id || '';
+        if (!next) {
+          window.location.replace('/');
+          return;
+        }
         setProjectId(next);
-        if (!next) setStatus('Buat project pertama');
       } catch (error) {
         if (!cancelled) setStatus(errorMessage(error));
       } finally {
@@ -133,7 +150,7 @@ export default function Editor({ user }: { user: { email: string; name?: string 
       }
     })();
     return () => { cancelled = true; };
-  }, [refreshProjects, refreshSkills]);
+  }, [refreshProjects, refreshSkills, initialProjectId]);
 
   // Load the selected project workspace.
   useEffect(() => {
@@ -144,7 +161,7 @@ export default function Editor({ user }: { user: { email: string; name?: string 
       setOptionsState({ options: [], activeOptionId: null, generatedAt: null });
       setAgentStatus('idle');
       setAgentReason('');
-      setAgentLogs([]);
+      setLogEvents([]);
       setSelectedClip(null);
       setFrame(0);
       setReferenceAnalysis(null);
@@ -157,12 +174,13 @@ export default function Editor({ user }: { user: { email: string; name?: string 
     setStatus('Memuat project…');
     (async () => {
       try {
-        const [loadedTimeline, loadedSources, loadedReference, loadedOptions, availability] = await Promise.all([
+        const [loadedTimeline, loadedSources, loadedReference, loadedOptions, availability, loadedLog] = await Promise.all([
           api<Timeline>(`/api/projects/${projectId}/timeline`).catch(() => null),
           api<{ sources: SourceFile[] }>(`/api/projects/${projectId}/sources`).then((data) => data.sources).catch(() => []),
           api<{ reference: ReferenceNotes | null }>(`/api/projects/${projectId}/reference`).then((data) => data.reference).catch(() => null),
           api<OptionsState>(`/api/projects/${projectId}/options`).catch((): OptionsState => ({ options: [], activeOptionId: null, generatedAt: null, agentStatus: 'idle', agentReason: '' })),
           api<AgentAvailability>(`/api/projects/${projectId}/agent-edit`).catch(() => null),
+          api<{ entries: RawLogEvent[] }>(`/api/projects/${projectId}/agent-log`).then((data) => data.entries).catch(() => []),
         ]);
         if (cancelled) return;
         setTimeline(loadedTimeline || emptyTimeline(projectId));
@@ -178,7 +196,20 @@ export default function Editor({ user }: { user: { email: string; name?: string 
           setAgentStatus(availability.available ? 'idle' : 'claude_disconnected');
           setAgentReason(availability.reason);
         }
-        setAgentLogs([]);
+        setLogEvents(loadedLog);
+        if (loadedOptions.agentStatus === 'claude_generating') {
+          // A run started before this page load: keep polling the saved state until it finishes.
+          setGenerating(true);
+          void waitForSavedOptions(projectId, setGenerationStatus).then((final) => {
+            if (cancelled || projectRef.current !== projectId) return;
+            if (final?.options?.length) {
+              setOptionsState({ options: withTimelines(final.options, projectId), activeOptionId: final.activeOptionId || null, generatedAt: final.generatedAt || null });
+              if (final.agentStatus) setAgentStatus(final.agentStatus);
+              setGenerationStatus('2 versi siap. Putar di panel Hasil.');
+            }
+            setGenerating(false);
+          });
+        }
         setSelectedClip(null);
         setFrame(0);
         setIngestStatus('');
@@ -186,7 +217,7 @@ export default function Editor({ user }: { user: { email: string; name?: string 
         setReferenceAnalysis(null);
         setReferenceSkillStatus('');
         setReferenceSkillError('');
-        setStatus('Ready');
+        setStatus('Siap');
       } catch (error) {
         if (!cancelled) setStatus(errorMessage(error));
       }
@@ -219,42 +250,41 @@ export default function Editor({ user }: { user: { email: string; name?: string 
     events.addEventListener('agent-log', (event: MessageEvent) => {
       try {
         const data = JSON.parse(event.data);
-        const text = formatAgentLog(data);
-        if (text) {
-          setGenerationStatus(`AI Director: ${text.slice(0, 180)}`);
-          setAgentLogs((current) => [...current.slice(-199), text]);
-        }
+        setLogEvents((current) => [...current.slice(-599), { kind: 'agent-log', at: Date.now(), entry: data }]);
       } catch { /* ignore malformed log lines */ }
     });
     events.addEventListener('agent-status', (event: MessageEvent) => {
       try {
         const data = JSON.parse(event.data);
         if (typeof data?.status === 'string') setAgentStatus(data.status as AgentStatus);
-        if (typeof data?.reason === 'string') {
-          setAgentReason(data.reason);
-          if (data.reason.trim()) {
-            setAgentLogs((current) => [...current.slice(-199), `[${data.status}] ${data.reason}`.slice(0, 900)]);
-          }
-        }
+        if (typeof data?.reason === 'string') setAgentReason(data.reason);
+        setLogEvents((current) => [...current.slice(-599), { kind: 'agent-status', at: Date.now(), entry: data }]);
       } catch { /* ignore */ }
+    });
+    events.addEventListener('skill-progress', (event: MessageEvent) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data?.message) setReferenceSkillStatus(String(data.message).slice(0, 300));
+        if (data?.stage === 'error' && data?.message) setReferenceSkillError(String(data.message).slice(0, 300));
+      } catch { /* ignore malformed skill progress */ }
     });
     events.addEventListener('generation-progress', (event: MessageEvent) => {
       try {
         const data = JSON.parse(event.data);
-        if (data?.message) {
-          setGenerationStatus(data.message);
-          setAgentLogs((current) => [...current.slice(-199), `progress: ${String(data.message).slice(0, 300)}`]);
-        }
+        setLogEvents((current) => [...current.slice(-599), { kind: 'generation-progress', at: Date.now(), entry: data }]);
         if (typeof data?.agentStatus === 'string') setAgentStatus(data.agentStatus as AgentStatus);
         if (typeof data?.agentReason === 'string') setAgentReason(data.agentReason);
-        if (data?.stage === 'complete') void pullOptions();
+        if (data?.stage === 'complete' || data?.stage === 'error') {
+          setGenerating(false);
+          void pullOptions();
+        }
       } catch { /* ignore */ }
     });
     events.addEventListener('render-progress', (event: MessageEvent) => {
       try {
         const data = JSON.parse(event.data);
         setRenderProgress({ percent: Number(data.percent) || 0, status: data.status || 'Rendering', optionId: data.optionId });
-        setStatus(`${data.status || 'Rendering'} · ${data.percent || 0}%`);
+        setStatus(`Render ${data.percent || 0}%`);
       } catch { /* ignore */ }
     });
     events.addEventListener('render-complete', (event: MessageEvent) => {
@@ -262,13 +292,13 @@ export default function Editor({ user }: { user: { email: string; name?: string 
         const data = JSON.parse(event.data);
         setRenderProgress(null);
         setDownloadUrls((current) => ({ ...current, [data.optionId || 'main']: data.downloadUrl }));
-        setStatus('Render complete');
+        setStatus('Render selesai');
       } catch { /* ignore */ }
     });
     events.addEventListener('render-error', (event: MessageEvent) => {
       try {
         setRenderProgress(null);
-        setStatus(JSON.parse(event.data).error || 'Render failed');
+        setStatus(JSON.parse(event.data).error || 'Render gagal');
       } catch { /* ignore */ }
     });
     return () => events.close();
@@ -324,20 +354,38 @@ export default function Editor({ user }: { user: { email: string; name?: string 
     setReferenceSkillStatus(path ? `Menganalisis ${path} → skill…` : 'Menganalisis video referensi → skill…');
     setStatus('Video → Skill: menganalisis referensi…');
     try {
-      const data = await api<{ analysis: VideoStyleAnalysis; skill: Skill; reference: ReferenceNotes }>(
-        `/api/projects/${projectId}/reference/skill`,
-        { method: 'POST', body: JSON.stringify(path ? { path } : {}) },
-      );
-      setReference(data.reference);
-      setReferenceAnalysis(data.analysis);
+      // The analysis is a background job (Claude Code reads every frame), so poll its snapshot instead
+      // of waiting on one long request that the reverse proxy would cut at 60s.
+      await api(`/api/projects/${projectId}/reference/skill`, {
+        method: 'POST',
+        body: JSON.stringify(path ? { path } : {}),
+      });
+      let snapshot: SkillRunSnapshot | null = null;
+      for (let attempt = 0; attempt < 360; attempt += 1) {
+        snapshot = await api<SkillRunSnapshot>(`/api/projects/${projectId}/reference/skill`);
+        if (snapshot.message) setReferenceSkillStatus(snapshot.message.slice(0, 300));
+        if (snapshot.status === 'error') throw new Error(snapshot.error || 'Analisis referensi gagal.');
+        if (snapshot.status === 'done' && snapshot.analysis && snapshot.skill) break;
+        await new Promise((resolve) => setTimeout(resolve, 2_500));
+      }
+      if (!snapshot || snapshot.status !== 'done' || !snapshot.analysis || !snapshot.skill) {
+        throw new Error('Analisis belum selesai setelah 15 menit. Cek log server (Claude Code) lalu coba lagi.');
+      }
+      const { analysis, skill: createdSkill } = snapshot;
+      if (snapshot.reference) setReference(snapshot.reference);
+      setReferenceAnalysis(analysis);
       const allSkills = await refreshSkills();
-      setActiveSkillIds((current) => [...new Set([...current, data.skill.id])]);
+      setActiveSkillIds((current) => [...new Set([...current, createdSkill.id])]);
+      const sourceLabel = analysis.source === 'claude'
+        ? `Claude Code · ${analysis.framesRead || analysis.frames.length} frame`
+        : analysis.source === 'openai' ? 'OpenAI vision (fallback)' : 'heuristik metadata (fallback)';
       setReferenceSkillStatus(
-        `Skill "${data.skill.name}" dibuat & diaktifkan (${data.analysis.source === 'openai' ? 'multimodal' : 'heuristik metadata'}). ` +
-        `Skill ini otomatis dipakai di generate Opsi 1 & Opsi 2 berikutnya · ${allSkills.length} skill tersedia.`,
+        `Skill "${createdSkill.name}" dibuat & diaktifkan (${sourceLabel}). ` +
+        `Ritme referensi ≈ ${analysis.beatSeconds.toFixed(1)}s/beat · ${allSkills.length} skill tersedia.` +
+        (snapshot.skillFile ? ` SKILL.md: ${snapshot.skillFile}` : ''),
       );
-      setGenerationStatus(`Video → Skill: "${data.skill.name}" aktif untuk generate berikutnya.`);
-      setStatus(`Skill "${data.skill.name}" siap dipakai`);
+      setGenerationStatus(`Video → Skill: "${createdSkill.name}" aktif untuk generate berikutnya.`);
+      setStatus(`Skill "${createdSkill.name}" siap dipakai`);
     } catch (error) {
       const text = errorMessage(error);
       setReferenceSkillError(text);
@@ -421,15 +469,27 @@ export default function Editor({ user }: { user: { email: string; name?: string 
     }
   }
 
+  /** Show a finished generation (2 options) and a one-line result under the Generate button. */
+  function applyGenerationResult(data: OptionsState & { ok?: boolean }) {
+    setOptionsState({ options: withTimelines(data.options, projectId), activeOptionId: data.activeOptionId || null, generatedAt: data.generatedAt || null });
+    if (data.agentStatus) setAgentStatus(data.agentStatus);
+    if (typeof data.agentReason === 'string') setAgentReason(data.agentReason);
+    setGenerationStatus(
+      data.agentStatus === 'fallback_local'
+        ? 'Selesai, tapi Claude tidak terhubung — video disusun otomatis. Lihat Log Claude untuk penyebabnya.'
+        : '2 versi siap. Putar di panel Hasil.',
+    );
+    setStatus('Video siap');
+  }
+
   async function sendPrompt(text: string) {
     // Footage is optional: a brief can describe a pure cartoon/motion-graphics video, so only a
     // non-empty prompt and a valid project gate generation.
     if (!timeline || !text.trim()) return;
-    setMessages((current) => [...current, message('user', text)]);
     setGenerating(true);
-    setGenerationStatus(voiceover.enabled ? 'Menyiapkan 2 opsi: Voice Over + motion graphic + kartun…' : 'Menyiapkan 2 opsi editing…');
-    setStatus('Generating 2 options');
-    setAgentLogs([]);
+    setGenerationStatus('');
+    setStatus('Membuat video…');
+    setLogEvents([]);
     const previousAgentStatus = agentStatus;
     const previousAgentReason = agentReason;
     if (useAgent) {
@@ -441,34 +501,33 @@ export default function Editor({ user }: { user: { email: string; name?: string 
     }
     try {
       // `prompt` carries only the user's brief: skills, reference notes and overlay/MCP guidance are resolved server-side.
-      const data = await api<OptionsState & { ok: boolean }>(`/api/projects/${projectId}/options`, {
-        method: 'POST',
-        body: JSON.stringify({ prompt: text, skillIds: activeSkillIds, useAgent, voiceover, stylePreset }),
-      });
-      setOptionsState({ options: withTimelines(data.options, projectId), activeOptionId: data.activeOptionId || null, generatedAt: data.generatedAt || null });
-      if (data.agentStatus) setAgentStatus(data.agentStatus);
-      if (typeof data.agentReason === 'string') setAgentReason(data.agentReason);
-      const fallback = (data.options || []).filter((option: EditOption) => option.source === 'local').length;
-      const statusNote = data.agentStatus === 'claude_connected'
-        ? ' Claude Code terhubung dan menghasilkan semua opsi.'
-        : data.agentStatus === 'fallback_local'
-          ? ` Claude Code tidak terhubung: ${data.agentReason || 'tanpa detail'}`
-          : fallback ? ' Sebagian opsi memakai fallback lokal.' : '';
-      setMessages((current) => [
-        ...current,
-        message('assistant', `2 opsi siap: ${(data.options || []).map((option: EditOption) => `${option.label} (${option.summary})`).join(' · ')}${statusNote}`),
-      ]);
-      const voiceNote = (data.options || []).some((option: EditOption) => option.voiceover)
-        ? ` Voice Over ${voiceover.script.trim() ? 'dari naskah manual' : 'otomatis dari prompt'} terpasang di Opsi 1 & Opsi 2 + timeline.`
-        : '';
-      setGenerationStatus(
-        (data.agentStatus === 'claude_connected'
-          ? '2 opsi siap dari Claude Code.'
-          : data.agentStatus === 'fallback_local'
-            ? '2 opsi siap — Claude Code tidak terhubung, memakai fallback lokal.'
-            : '2 opsi siap dipilih.') + voiceNote,
-      );
-      setStatus(data.agentStatus === 'fallback_local' ? 'Options ready · local fallback' : 'Options ready');
+      let data: OptionsState & { ok?: boolean; started?: boolean };
+      try {
+        data = await api<OptionsState & { ok?: boolean; started?: boolean }>(`/api/projects/${projectId}/options`, {
+          method: 'POST',
+          body: JSON.stringify({ prompt: text, skillIds: activeSkillIds, useAgent, voiceover, stylePreset, direction }),
+        });
+      } catch (error) {
+        // 409: a run for this project is already in flight — wait for it instead of failing.
+        if ((error as Error & { status?: number }).status !== 409) throw error;
+        data = { started: true, options: [], activeOptionId: null, generatedAt: null };
+      }
+      // Generation is a background job (POST answers 202), so the request itself can never be cut off
+      // by a proxy timeout; the saved state is polled until the run reports a terminal status.
+      if (data.started) {
+        const final = await waitForSavedOptions(projectId, (message) => setGenerationStatus(message));
+        if (!final?.options?.length) {
+          const reason = final?.agentReason || 'Generation belum selesai dalam batas waktu tunggu. Periksa stream log di bawah.';
+          setAgentStatus((final?.agentStatus as AgentStatus) || 'claude_disconnected');
+          setAgentReason(reason);
+          setGenerationStatus(`Generate belum selesai: ${reason}`);
+          setStatus('Gagal membuat video');
+          return;
+        }
+        applyGenerationResult(final);
+        return;
+      }
+      applyGenerationResult(data);
     } catch (error) {
       const textMessage = errorMessage(error);
       const httpStatus = (error as Error & { status?: number }).status;
@@ -477,21 +536,18 @@ export default function Editor({ user }: { user: { email: string; name?: string 
         setAgentStatus(previousAgentStatus);
         setAgentReason(previousAgentReason);
         setGenerationStatus(`Instruksi tidak valid: ${textMessage}`);
-        setMessages((current) => [...current, message('assistant', `Instruksi tidak dikirim. ${textMessage}`)]);
         setStatus('Instruksi tidak valid');
       } else {
         setGenerationStatus(`Gagal: ${textMessage}`);
         setAgentStatus('claude_disconnected');
         setAgentReason(textMessage);
-        setMessages((current) => [...current, message('assistant', `Generation gagal: ${textMessage}`)]);
-        setStatus('Generation failed');
+        setStatus('Gagal membuat video');
         // The run may have finished on the server even though this request failed: show what was saved.
         const saved = await api<OptionsState>(`/api/projects/${projectId}/options`).catch(() => null);
         if (saved?.options?.length) {
           setOptionsState({ options: withTimelines(saved.options, projectId), activeOptionId: saved.activeOptionId || null, generatedAt: saved.generatedAt || null });
           setGenerationStatus(`Gagal menerima hasil generate: ${textMessage} — hasil tersimpan di server sudah dimuat ulang.`);
-          setMessages((current) => [...current, message('assistant', `Opsi dari server dimuat ulang: ${saved.options.map((option) => option.label).join(', ')}.`)]);
-          setStatus('Options ready');
+          setStatus('Video siap');
         }
       }
     } finally {
@@ -559,18 +615,18 @@ export default function Editor({ user }: { user: { email: string; name?: string 
     setSaving(true);
     setStatus('Menyimpan timeline…');
     const saved = await persistTimeline();
-    setStatus(saved ? optionsState.activeOptionId ? 'Timeline & opsi tersimpan' : 'Timeline tersimpan' : 'Save failed');
+    setStatus(saved ? 'Tersimpan' : 'Gagal menyimpan');
     setSaving(false);
   }
 
   async function renderOption(optionId: string) {
     setRenderProgress({ percent: 0, status: 'Preparing render', optionId });
-    setStatus('Preparing render');
+    setStatus('Menyiapkan render…');
     try {
       const data = await api<{ downloadUrl: string }>(`/api/projects/${projectId}/render`, { method: 'POST', body: JSON.stringify({ optionId }) });
       setDownloadUrls((current) => ({ ...current, [optionId]: data.downloadUrl }));
       setRenderProgress(null);
-      setStatus(`${optionId} render complete`);
+      setStatus(`${optionId} selesai dirender`);
     } catch (error) {
       setRenderProgress(null);
       setStatus(errorMessage(error));
@@ -584,12 +640,12 @@ export default function Editor({ user }: { user: { email: string; name?: string 
       setRenderProgress(null);
       return;
     }
-    setStatus('Rendering timeline');
+    setStatus('Merender timeline…');
     try {
       const data = await api<{ downloadUrl: string }>(`/api/projects/${projectId}/render`, { method: 'POST', body: JSON.stringify({}) });
       setDownloadUrls((current) => ({ ...current, main: data.downloadUrl }));
       setRenderProgress(null);
-      setStatus('Render complete');
+      setStatus('Render selesai');
     } catch (error) {
       setRenderProgress(null);
       setStatus(errorMessage(error));
@@ -619,127 +675,209 @@ export default function Editor({ user }: { user: { email: string; name?: string 
     window.location.assign('/login');
   }
 
-  const projectName = projects.find((project) => project.id === projectId)?.name || timeline?.name || '';
   const activeVoiceOver = optionsState.options.find((option) => option.id === optionsState.activeOptionId)?.voiceover || null;
 
   return (
-    <main className="min-h-screen space-y-4 p-3 md:p-4">
+    <>
       <HeaderBar
-        projects={projects}
-        projectId={projectId}
-        projectName={projectName}
+        projectName={projects.find((project) => project.id === projectId)?.name || timeline?.name || ''}
         user={user}
-        status={status}
-        renderProgress={renderProgress}
-        downloadUrl={downloadUrls.main || null}
-        onSelectProject={setProjectId}
-        onCreateProject={createProject}
-        onRender={renderTimeline}
-        onExportCapcut={exportCapcut}
-        exportStatus={exportStatus}
         onLogout={logout}
       />
 
-      {!projectsLoaded ? (
-        <section className="panel p-8 text-center text-sm text-slate-400">Memuat workspace…</section>
-      ) : !projectId ? (
-        <section className="panel mx-auto max-w-xl p-7 text-center">
-          <h2 className="text-lg font-semibold">Buat project pertama</h2>
-          <p className="muted mt-1 text-sm">Setiap project menyimpan timeline, transkrip, footage, dan opsi hasil generate secara terpisah.</p>
-          <form
-            className="mt-4 flex gap-2"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              const input = (event.currentTarget.elements.namedItem('project-name') as HTMLInputElement);
-              if (input.value.trim()) {
-                await createProject(input.value.trim());
-                input.value = '';
-              }
-            }}
-          >
-            <input id="project-name" name="project-name" placeholder="Contoh: Reels Launching Produk" className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
-            <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium">Buat Project</button>
-          </form>
-        </section>
-      ) : (
-        !timeline ? (
-          <section className="panel p-8 text-center text-sm text-slate-400">Memuat timeline…</section>
+      <main className="mx-auto max-w-5xl px-5 pb-28">
+        {!projectsLoaded ? (
+          <p className="py-24 text-center text-lg text-slate-500">Memuat…</p>
+        ) : !projectId ? (
+          <section className="mx-auto max-w-2xl pt-20 text-center">
+            <h1 className="hero-title">Mulai dengan <span className="hero-accent">project pertamamu</span></h1>
+            <p className="muted mx-auto mt-5 max-w-lg text-lg">Satu project menyimpan brief, footage, dan hasil video.</p>
+            <form
+              className="panel mx-auto mt-10 flex flex-col gap-3 p-4 sm:flex-row"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const input = event.currentTarget.elements.namedItem('project-name') as HTMLInputElement;
+                if (input.value.trim()) {
+                  await createProject(input.value.trim());
+                  input.value = '';
+                }
+              }}
+            >
+              <input id="project-name" name="project-name" placeholder="Nama project" className="flex-1 border border-slate-700 bg-slate-950 px-5 py-3 text-base" />
+              <button type="submit" className="bg-blue-600 px-8 py-3 text-base font-semibold text-white hover:bg-blue-500">Buat project</button>
+            </form>
+          </section>
+        ) : !timeline ? (
+          <p className="py-24 text-center text-lg text-slate-500">Memuat project…</p>
         ) : (
           <>
-            <ReferencePanel
-              reference={reference}
-              sources={sources}
-              busy={busyReference}
-              busySkill={busyReferenceSkill}
-              skillStatus={referenceSkillStatus}
-              skillError={referenceSkillError}
-              analysis={referenceAnalysis}
-              onUpload={uploadReference}
-              onRemove={removeReference}
-              onCreateSkill={createSkillFromReference}
-            />
-            <SourcesPanel
-              sources={sources}
-              selectedSource={selectedSource}
-              busy={busySources}
-              ingestStatus={ingestStatus}
-              onSelectSource={setSelectedSource}
-              onUploadFiles={uploadSourceFiles}
-              onImportUrl={importUrl}
-              onImportPath={importPath}
-              onIngest={ingestSource}
-              onRefresh={() => refreshSources(projectId)}
-            />
-            <PromptPanel
-              messages={messages}
-              projectName={projectName}
-              skills={skills}
-              activeSkillIds={activeSkillIds}
-              generating={generating}
-              generationStatus={generationStatus}
-              agentStatus={agentStatus}
-              agentReason={agentReason}
-              agentLogs={agentLogs}
-              useAgent={useAgent}
-              voiceover={voiceover}
-              onVoiceoverChange={setVoiceover}
-              stylePreset={stylePreset}
-              onStylePresetChange={setStylePreset}
-              onToggleSkill={(id) => setActiveSkillIds((current) => (current.includes(id) ? current.filter((skillId) => skillId !== id) : [...current, id]))}
-              onCreateSkill={createSkill}
-              onUpdateSkill={updateSkill}
-              onDeleteSkill={deleteSkill}
-              onSend={sendPrompt}
-              onUseAgentChange={setUseAgent}
-            />
-            <OptionsPanel
+            <section className="pb-8 pt-12 text-center sm:pt-16">
+              <h1 className="hero-title">Bikin video keren<br /><span className="hero-accent">dari satu ide.</span></h1>
+              {status && status !== 'Siap' && <p className="mx-auto mt-4 max-w-xl truncate text-sm text-slate-500" title={status}>{status}</p>}
+            </section>
+
+            {/* 1 · Bahan */}
+            <section>
+              <StepTitle n={1} title="Upload bahan" hint="Footage video dan aset (logo, overlay, PNG, sound FX). Boleh dikosongkan." />
+              <div className="grid gap-5 lg:grid-cols-2">
+                <div className="panel p-6">
+                  <h3 className="mb-1 flex items-center gap-2 text-lg font-semibold"><span className="text-blue-600"><Icon name="video" /></span> Footage</h3>
+                  <p className="muted mb-4 text-sm">{sources.length ? `${sources.length} file siap dipakai` : 'Belum ada footage'}</p>
+                  <SourcesPanel
+                    sources={sources}
+                    selectedSource={selectedSource}
+                    busy={busySources}
+                    ingestStatus={ingestStatus}
+                    onSelectSource={setSelectedSource}
+                    onUploadFiles={uploadSourceFiles}
+                    onImportUrl={importUrl}
+                    onImportPath={importPath}
+                    onIngest={ingestSource}
+                    onRefresh={() => refreshSources(projectId)}
+                  />
+                </div>
+                <div className="panel p-6">
+                  <h3 className="mb-1 flex items-center gap-2 text-lg font-semibold"><span className="text-blue-600"><Icon name="image" /></span> Aset</h3>
+                  <p className="muted mb-4 text-sm">Logo, overlay, PNG, dan sound FX</p>
+                  <AssetUploadPanel />
+                </div>
+              </div>
+            </section>
+
+            {/* 2 · Chat */}
+            <section className="mt-16">
+              <StepTitle n={2} title="Ceritakan videonya" hint="Tulis seperti chat. Pilih edit custom (bebas, tanpa nomor) atau gaya bernomor." />
+              <div className="mx-auto mb-5 flex max-w-md rounded-full border border-slate-700 bg-white p-1.5 shadow-sm">
+                {([['custom', 'Custom (tanpa nomor)'], ['numbered', 'Gaya bernomor']] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setEditMode(value)}
+                    className={`flex-1 px-4 py-2 text-base font-medium ${editMode === value ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:bg-slate-800'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="mx-auto max-w-3xl">
+                {editMode === 'custom' ? (
+                  <PromptPanel
+                skills={skills}
+                activeSkillIds={activeSkillIds}
+                generating={generating}
+                generationStatus={generationStatus}
+                useAgent={useAgent}
+                voiceover={voiceover}
+                onVoiceoverChange={setVoiceover}
+                stylePreset={stylePreset}
+                onStylePresetChange={setStylePreset}
+                onToggleSkill={(id) => setActiveSkillIds((current) => (current.includes(id) ? current.filter((skillId) => skillId !== id) : [...current, id]))}
+                onCreateSkill={createSkill}
+                onUpdateSkill={updateSkill}
+                onDeleteSkill={deleteSkill}
+                onSend={sendPrompt}
+                onUseAgentChange={setUseAgent}
+                    direction={direction}
+                    onDirectionChange={setDirection}
+              />
+                ) : (
+                  <EditorBrainEdit projectId={projectId} embedded />
+                )}
+              </div>
+            </section>
+
+            {/* 3 · Hasil */}
+            <section className="mt-16">
+              <StepTitle n={3} title="Hasil video" hint="Selalu 2 versi supaya kamu bisa membandingkan dan memilih yang terbaik." />
+              {(generating || logEvents.length > 0) && (
+                <div className="mx-auto mb-8 max-w-3xl">
+                  <details className="panel overflow-hidden" open={generating}>
+                    <summary className="flex items-center gap-3 px-6 py-4 text-base font-semibold">
+                      <span className="chev text-slate-500">›</span> {generating ? 'AI sedang bekerja…' : 'Catatan proses AI'}
+                    </summary>
+                    <div className="border-t border-slate-800">
+                      <ClaudeLog events={logEvents} status={agentStatus} reason={agentReason} running={generating} />
+                    </div>
+                  </details>
+                </div>
+              )}
+              <OptionsPanel
               projectId={projectId}
               options={optionsState.options}
               activeOptionId={optionsState.activeOptionId}
-              generatedAt={optionsState.generatedAt}
-              agentStatus={agentStatus}
-              agentReason={agentReason}
+              generating={generating}
               renderProgress={renderProgress}
               downloadUrls={downloadUrls}
               onSelect={selectOption}
               onRender={renderOption}
             />
-            <TimelinePanel
-              timeline={timeline}
-              sources={sources}
-              frame={frame}
-              selected={selectedClip}
-              saving={saving}
-              activeOptionId={optionsState.activeOptionId}
-              voiceover={activeVoiceOver}
-              onChange={setTimeline}
-              onFrameChange={setFrame}
-              onSelect={setSelectedClip}
-              onSave={saveTimeline}
-            />
+            </section>
+
+            {/* Lainnya */}
+            <section className="mx-auto mt-20 max-w-3xl">
+              <h2 className="text-center text-2xl font-semibold tracking-tight">Opsional</h2>
+              <div className="mt-6 space-y-4">
+              <details className="panel overflow-hidden">
+                <summary className="flex items-center gap-4 px-6 py-5">
+                  <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-blue-950 text-blue-600"><Icon name="film" /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-lg font-semibold">Video referensi</span>
+                    <span className="block text-sm text-slate-500">Tiru gaya dari video yang kamu suka</span>
+                  </span>
+                  <span className="chev text-2xl text-slate-500">›</span>
+                </summary>
+                <div className="border-t border-slate-800 p-6"><ReferencePanel
+                    projectId={projectId}
+                    reference={reference}
+                    sources={sources}
+                    busy={busyReference}
+                    busySkill={busyReferenceSkill}
+                    skillStatus={referenceSkillStatus}
+                    skillError={referenceSkillError}
+                    analysis={referenceAnalysis}
+                    onUpload={uploadReference}
+                    onRemove={removeReference}
+                    onCreateSkill={createSkillFromReference}
+                  /></div>
+              </details>
+              <details className="panel overflow-hidden dense-ui">
+              <summary className="flex items-center gap-4 px-6 py-5 text-lg font-semibold">
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-blue-950 text-blue-600"><Icon name="sliders" /></span>
+                <span className="flex-1">Edit detail <span className="block text-sm font-normal text-slate-500">Atur layer, klip, dan export CapCut (lanjutan)</span></span>
+                <span className="chev text-2xl text-slate-500">›</span>
+              </summary>
+              <div className="border-t border-slate-800 p-6">
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={renderTimeline} disabled={renderProgress !== null} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50">
+                    Render timeline
+                  </button>
+                  {downloadUrls.main && <a href={downloadUrls.main} className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500">Unduh MP4</a>}
+                  <span className="mx-1 h-4 w-px bg-slate-700" />
+                  <span className="text-xs text-slate-500">Export CapCut:</span>
+                  <button type="button" onClick={() => exportCapcut('windows')} className="rounded-md border border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-800">Windows</button>
+                  <button type="button" onClick={() => exportCapcut('linux')} className="rounded-md border border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-800">Linux</button>
+                  {exportStatus && <span className="max-w-[320px] truncate text-xs text-slate-400" title={exportStatus}>{exportStatus}</span>}
+                </div>
+                <TimelinePanel
+                  timeline={timeline}
+                  sources={sources}
+                  frame={frame}
+                  selected={selectedClip}
+                  saving={saving}
+                  activeOptionId={optionsState.activeOptionId}
+                  voiceover={activeVoiceOver}
+                  onChange={setTimeline}
+                  onFrameChange={setFrame}
+                  onSelect={setSelectedClip}
+                  onSave={saveTimeline}
+                />
+              </div>
+            </details>
+              </div>
+            </section>
           </>
-        )
-      )}
-    </main>
+        )}
+      </main>
+    </>
   );
 }

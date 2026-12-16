@@ -32,15 +32,15 @@ const TRACK_META: Record<TimelineTrackName, { label: string; color: string }> = 
   video: { label: 'video', color: 'bg-blue-700 hover:bg-blue-600' },
   broll: { label: 'b-roll', color: 'bg-teal-700 hover:bg-teal-600' },
   captions: { label: 'captions', color: 'bg-amber-700 hover:bg-amber-600' },
-  audio: { label: 'audio', color: 'bg-fuchsia-800 hover:bg-fuchsia-700' },
-  motionGraphics: { label: 'motion', color: 'bg-indigo-600 hover:bg-indigo-500' },
+  audio: { label: 'audio', color: 'bg-sky-800 hover:bg-sky-700' },
+  motionGraphics: { label: 'motion', color: 'bg-blue-600 hover:bg-blue-500' },
   cartoons: { label: 'cartoon', color: 'bg-rose-700 hover:bg-rose-600' },
 };
 
 const MOTION_LABELS: Record<MotionGraphicPreset, string> = {
   title: 'Title card', hook: 'Hook card', callout: 'Callout badge', kinetic: 'Kinetic text',
   progress: 'Progress bar', highlight: 'Highlight marker', steps: 'Numbered points', wipe: 'Wipe transition', zoom: 'Zoom transition',
-  image: 'Image plate (library)', sticker: 'Sticker (library)',
+  image: 'Image plate (library)', sticker: 'Sticker (library)', scene: 'Scene (lanskap)',
 };
 const CARTOON_PRESET_LABELS: Record<CartoonPreset, string> = {
   character: 'Character', prop: 'Prop / mascot', effect: 'Comic effect', popup: 'Comic popup',
@@ -171,8 +171,9 @@ export default function TimelinePanel({
       opacity: 1,
       easing: 'easeOut',
       speed: 1,
-      text: newMotionPreset === 'progress' ? 'PROGRESS' : newMotionPreset === 'callout' ? 'SIMPAN VIDEO INI' : 'YOUR TITLE',
-      subtext: newMotionPreset === 'title' ? 'SUBTEKS' : newMotionPreset === 'callout' ? 'TIPS CEPAT' : undefined,
+      // No placeholder copy: the new clip starts empty and the inspector is where you type it.
+      text: newMotionPreset === 'progress' ? 'PROGRESS' : undefined,
+      subtext: undefined,
       accent: '#fde047',
       align: 'center',
       direction: 'right',
@@ -213,7 +214,7 @@ export default function TimelinePanel({
 
   function numberField(label: string, value: number, onValue: (value: number) => void, min = 0, max = 9999, step = 1, suffix = '') {
     return (
-      <label className="block text-[11px] text-slate-400">
+      <label className="block text-xs text-slate-400">
         {label}{suffix ? ` (${suffix})` : ''}
         <input
           type="number"
@@ -237,7 +238,7 @@ export default function TimelinePanel({
 
   function selectField<T extends string>(label: string, value: T, options: readonly T[], labels: Record<T, string>, onValue: (value: T) => void) {
     return (
-      <label className="block text-[11px] text-slate-400">
+      <label className="block text-xs text-slate-400">
         {label}
         <select
           value={value}
@@ -253,15 +254,11 @@ export default function TimelinePanel({
   const hasOverlayInspector = Boolean(selection && typeof selection === 'object' && 'kind' in selection);
 
   return (
-    <section className="panel p-4">
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.25em] text-violet-400">Langkah 5</p>
-          <h2 className="font-semibold">Timeline Editing</h2>
-          <p className="muted text-xs">
-            Multi-track · {formatSeconds(duration / fps)} · {activeOptionId ? `revisi aktif: ${activeOptionId}` : 'timeline kerja'}
-          </p>
-        </div>
+    <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="muted text-xs">
+          {formatSeconds(duration / fps)} · {activeOptionId ? `mengedit ${activeOptionId}` : 'timeline kerja'}
+        </p>
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Tambah klip dari footage"
@@ -275,45 +272,45 @@ export default function TimelinePanel({
           <button type="button" onClick={addClip} disabled={!addSource} className="rounded-lg bg-slate-700 px-2.5 py-2 text-xs disabled:opacity-50">+ Add Clip</button>
           <button type="button" onClick={split} disabled={!selected || selected.track !== 'video'} className="rounded-lg bg-slate-700 px-2.5 py-2 text-xs disabled:opacity-50">Split</button>
           <button type="button" onClick={removeSelected} disabled={!selected} className="rounded-lg bg-red-800 px-2.5 py-2 text-xs disabled:opacity-50">Delete Clip</button>
-          <button type="button" onClick={onSave} disabled={saving} className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium hover:bg-violet-500 disabled:opacity-50">
+          <button type="button" onClick={onSave} disabled={saving} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-medium hover:bg-blue-500 disabled:opacity-50">
             {saving ? 'Menyimpan…' : activeOptionId ? 'Simpan & Perbarui Opsi' : 'Simpan Timeline'}
           </button>
         </div>
       </div>
 
       {voiceClip && (
-        <div className="mb-3 rounded-lg border border-fuchsia-900/60 bg-fuchsia-950/20 p-3">
+        <div className="mb-3 rounded-lg border border-sky-900/60 bg-sky-950/20 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-[10px] text-fuchsia-200">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-sky-200">
               <span className="uppercase tracking-wide">Voice Over · track audio</span>
               <span className="text-slate-400">· tersimpan di timeline</span>
               <span className="text-slate-400">· {(voiceClip.durationInFrames / fps).toFixed(1)}s</span>
               {voiceover && <span className="text-slate-400">· {voiceover.provider} · {voiceover.language.toUpperCase()} / {voiceover.style}</span>}
               {voiceover && (
-                <span className="rounded bg-fuchsia-800/70 px-1.5 py-0.5 text-fuchsia-100">
-                  {voiceover.scriptSource === 'manual' ? 'naskah manual' : 'naskah otomatis dari prompt'}
+                <span className="rounded bg-sky-800/70 px-1.5 py-0.5 text-sky-100">
+                  {voiceover.scriptSource === 'manual' ? 'naskah manual' : voiceover.scriptSource === 'ai' ? 'naskah ditulis AI' : 'naskah otomatis dari prompt'}
                 </span>
               )}
               {voiceover?.synthetic && <span className="rounded bg-amber-900/60 px-1.5 py-0.5 text-amber-200">placeholder</span>}
             </div>
-            <span className="text-[10px] text-slate-500">Klip audio ikut terputar di preview &amp; render.</span>
+            <span className="text-xs text-slate-500">Klip audio ikut terputar di preview &amp; render.</span>
           </div>
           {voiceover?.script && (
-            <p className="mt-2 whitespace-pre-wrap rounded border border-fuchsia-900/40 bg-slate-950/40 p-2 text-[11px] leading-relaxed text-slate-300">
+            <p className="mt-2 whitespace-pre-wrap rounded border border-sky-900/40 bg-slate-950/40 p-2 text-xs leading-relaxed text-slate-300">
               {voiceover.script}
             </p>
           )}
           <audio controls preload="metadata" src={mediaUrl(voiceover?.src || voiceClip.src)} className="mt-2 w-full" />
-          {voiceover?.warning && <p className="mt-1 text-[10px] text-amber-300">{voiceover.warning}</p>}
+          {voiceover?.warning && <p className="mt-1 text-xs text-amber-300">{voiceover.warning}</p>}
         </div>
       )}
 
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/50 p-2">
-        <span className="text-[10px] uppercase tracking-[0.2em] text-slate-500">Add overlay</span>
-        <select value={newMotionPreset} onChange={(event) => setNewMotionPreset(event.target.value as MotionGraphicPreset)} aria-label="Motion graphic preset" className="rounded border border-indigo-800 bg-slate-950 px-2 py-1.5 text-xs">
+        <span className="text-xs uppercase tracking-[0.2em] text-slate-500">Add overlay</span>
+        <select value={newMotionPreset} onChange={(event) => setNewMotionPreset(event.target.value as MotionGraphicPreset)} aria-label="Motion graphic preset" className="rounded border border-blue-800 bg-slate-950 px-2 py-1.5 text-xs">
           {MOTION_GRAPHIC_PRESETS.map((preset) => <option key={preset} value={preset}>{MOTION_LABELS[preset]}</option>)}
         </select>
-        <button type="button" onClick={addMotionGraphic} className="rounded bg-indigo-600 px-2.5 py-1.5 text-xs hover:bg-indigo-500">+ Motion Graphic</button>
+        <button type="button" onClick={addMotionGraphic} className="rounded bg-blue-600 px-2.5 py-1.5 text-xs hover:bg-blue-500">+ Motion Graphic</button>
         <select value={newCartoonPreset} onChange={(event) => setNewCartoonPreset(event.target.value as CartoonPreset)} aria-label="Cartoon preset" className="ml-2 rounded border border-rose-800 bg-slate-950 px-2 py-1.5 text-xs">
           {CARTOON_PRESETS.map((preset) => <option key={preset} value={preset}>{CARTOON_PRESET_LABELS[preset]}</option>)}
         </select>
@@ -337,8 +334,8 @@ export default function TimelinePanel({
             />
           </div>
           <div className="mt-2 flex items-center gap-2">
-            <span className="muted text-[10px]">{formatSeconds(frame / fps)} / {formatSeconds(duration / fps)}</span>
-            <button type="button" onClick={() => { onFrameChange(0); playerRef.current?.seekTo(0); }} className="ml-auto rounded border border-slate-700 px-1.5 py-0.5 text-[10px]">⟲</button>
+            <span className="muted text-xs">{formatSeconds(frame / fps)} / {formatSeconds(duration / fps)}</span>
+            <button type="button" onClick={() => { onFrameChange(0); playerRef.current?.seekTo(0); }} className="ml-auto rounded border border-slate-700 px-1.5 py-0.5 text-xs">⟲</button>
           </div>
           <input
             type="range"
@@ -350,13 +347,13 @@ export default function TimelinePanel({
               onFrameChange(next);
               playerRef.current?.seekTo(next);
             }}
-            className="w-full accent-violet-500"
+            className="w-full accent-blue-500"
             aria-label="Playhead"
           />
         </div>
 
         <div className="min-w-0">
-          <div className="mb-1 grid grid-cols-[64px_1fr] gap-2 text-[10px] text-slate-500">
+          <div className="mb-1 grid grid-cols-[64px_1fr] gap-2 text-xs text-slate-500">
             <span />
             <div className="relative h-4">
               {Array.from({ length: 7 }).map((_, index) => (
@@ -368,11 +365,11 @@ export default function TimelinePanel({
           </div>
           {TRACKS.map((track) => (
             <div key={track} className="mb-1.5 grid grid-cols-[64px_1fr] items-center gap-2">
-              <span className={`muted text-[10px] uppercase tracking-wide ${track === 'motionGraphics' || track === 'cartoons' ? 'text-slate-300' : ''}`}>
+              <span className={`muted text-xs uppercase tracking-wide ${track === 'motionGraphics' || track === 'cartoons' ? 'text-slate-300' : ''}`}>
                 {TRACK_META[track].label}
               </span>
               <div className="relative h-12 overflow-hidden rounded bg-slate-950 ring-1 ring-slate-800">
-                <div className="absolute inset-0 grid place-items-center text-[10px] text-slate-700">{timeline.tracks[track].length === 0 ? 'empty track' : ''}</div>
+                <div className="absolute inset-0 grid place-items-center text-xs text-slate-700">{timeline.tracks[track].length === 0 ? 'empty track' : ''}</div>
                 {timeline.tracks[track].map((clip) => {
                   const label = clipLabel(clip);
                   const isSelected = selected?.track === track && selected.id === clip.id;
@@ -393,7 +390,7 @@ export default function TimelinePanel({
                       }}
                       onClick={() => onSelect({ track, id: clip.id })}
                       title={label || clip.id}
-                      className={`absolute top-1 h-10 truncate rounded px-2 text-left text-[10px] text-white ${TRACK_META[track].color} ${isSelected ? 'ring-2 ring-white' : 'ring-1 ring-white/10'}`}
+                      className={`absolute top-1 h-10 truncate rounded px-2 text-left text-xs text-white ${TRACK_META[track].color} ${isSelected ? 'ring-2 ring-white' : 'ring-1 ring-white/10'}`}
                       style={{ left: `${(clip.startFrame / duration) * 100}%`, width: `${Math.max(1.5, (clip.durationInFrames / duration) * 100)}%` }}
                     >
                       {label}
@@ -404,16 +401,16 @@ export default function TimelinePanel({
               </div>
             </div>
           ))}
-          <p className="muted mt-2 text-[10px]">Klik segmen untuk memilih · drag untuk memindahkan timing · playhead dipakai untuk split/add. Track motion & cartoon bisa diatur preset, posisi, pose, ekspresi dan timing-nya di Inspector.</p>
+          <p className="muted mt-2 text-xs">Klik segmen untuk memilih · drag untuk memindahkan timing · playhead dipakai untuk split/add. Track motion & cartoon bisa diatur preset, posisi, pose, ekspresi dan timing-nya di Inspector.</p>
         </div>
 
         <aside className="max-h-[560px] overflow-auto rounded-lg border border-slate-800 bg-slate-950/60 p-3">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Inspector</h3>
           {!selection || !selected ? (
-            <p className="muted text-[11px]">Pilih klip di timeline untuk mengatur timing, trim, speed, transform, preset motion graphic atau pose/ekspresi cartoon.</p>
+            <p className="muted text-xs">Pilih klip di timeline untuk mengatur timing, trim, speed, transform, preset motion graphic atau pose/ekspresi cartoon.</p>
           ) : (
             <div className="space-y-2">
-              <p className="truncate text-[11px] font-medium" title={selection.id}>
+              <p className="truncate text-xs font-medium" title={selection.id}>
                 {TRACK_META[selected.track].label} · {'preset' in selection ? String(selection.preset) : selection.id.slice(0, 10)}
               </p>
               {secondsField('Start', selection.startFrame / fps, (value) => updateClip({ startFrame: Math.max(0, Math.round(value * fps)) }))}
@@ -432,14 +429,15 @@ export default function TimelinePanel({
 
               {'text' in selection && !('kind' in selection) && (
                 <>
-                  <label className="block text-[11px] text-slate-400">
+                  <label className="block text-xs text-slate-400">
                     Caption
                     <textarea value={selection.text} onChange={(event) => updateClip({ text: event.target.value })} rows={2} className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs" />
                   </label>
-                  <label className="block text-[11px] text-slate-400">
+                  <label className="block text-xs text-slate-400">
                     Style
                     <select value={selection.style} onChange={(event) => updateClip({ style: event.target.value as CaptionStyle })} className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs">
                       <option value="hormozi">hormozi</option>
+                      <option value="cinematic">cinematic</option>
                       <option value="minimal">minimal</option>
                     </select>
                   </label>
@@ -449,20 +447,20 @@ export default function TimelinePanel({
               {'kind' in selection && selection.kind === 'motion-graphic' && (
                 <>
                   {selectField<MotionGraphicPreset>('Motion preset', selection.preset, MOTION_GRAPHIC_PRESETS, MOTION_LABELS, (value) => updateClip({ preset: value }))}
-                  <label className="block text-[11px] text-slate-400">
+                  <label className="block text-xs text-slate-400">
                     Teks
                     <textarea value={selection.text ?? ''} onChange={(event) => updateClip({ text: event.target.value })} rows={2} className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs" />
                   </label>
-                  <label className="block text-[11px] text-slate-400">
+                  <label className="block text-xs text-slate-400">
                     Subteks
                     <input value={selection.subtext ?? ''} onChange={(event) => updateClip({ subtext: event.target.value })} className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs" />
                   </label>
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="block text-[11px] text-slate-400">
+                    <label className="block text-xs text-slate-400">
                       Accent
                       <input type="color" value={safeColor(selection.accent, '#fde047')} onChange={(event) => updateClip({ accent: event.target.value })} className="mt-1 h-8 w-full rounded border border-slate-700 bg-slate-950 px-1" />
                     </label>
-                    <label className="block text-[11px] text-slate-400">
+                    <label className="block text-xs text-slate-400">
                       Text color
                       <input type="color" value={safeColor(selection.textColor, '#ffffff')} onChange={(event) => updateClip({ textColor: event.target.value })} className="mt-1 h-8 w-full rounded border border-slate-700 bg-slate-950 px-1" />
                     </label>
@@ -470,7 +468,7 @@ export default function TimelinePanel({
                   {selectField<MotionGraphicAlign>('Align', selection.align ?? 'center', ['left', 'center', 'right'], { left: 'left', center: 'center', right: 'right' }, (value) => updateClip({ align: value }))}
                   {selectField<MotionGraphicDirection>('Arah', selection.direction ?? 'right', ['left', 'right', 'up', 'down'], { left: 'left', right: 'right', up: 'up', down: 'down' }, (value) => updateClip({ direction: value }))}
                   {numberField('Progress', selection.progress ?? 1, (value) => updateClip({ progress: Math.min(1, Math.max(0, value)) }), 0, 1, 0.05)}
-                  <label className="block text-[11px] text-slate-400">
+                  <label className="block text-xs text-slate-400">
                     Asset custom (opsional)
                     <input value={selection.src ?? ''} onChange={(event) => updateClip({ src: event.target.value.trim() || undefined })} placeholder="assets/sticker.png" className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs" />
                   </label>
@@ -485,17 +483,17 @@ export default function TimelinePanel({
                   {selectField<CartoonExpression>('Ekspresi', selection.expression ?? 'happy', CARTOON_EXPRESSIONS, EXPRESSION_LABELS, (value) => updateClip({ expression: value }))}
                   {selectField<CartoonEffect>('Comic effect', selection.effect ?? 'none', CARTOON_EFFECTS, EFFECT_LABELS, (value) => updateClip({ effect: value }))}
                   {selectField<CartoonPalette>('Palette', selection.palette ?? 'sunset', CARTOON_PALETTES, PALETTE_LABELS, (value) => updateClip({ palette: value }))}
-                  <label className="block text-[11px] text-slate-400">
+                  <label className="block text-xs text-slate-400">
                     Teks / speech bubble
                     <textarea value={selection.text ?? ''} onChange={(event) => updateClip({ text: event.target.value })} rows={2} className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs" />
                   </label>
-                  <label className="block text-[11px] text-slate-400">
+                  <label className="block text-xs text-slate-400">
                     Subteks
                     <input value={selection.subtext ?? ''} onChange={(event) => updateClip({ subtext: event.target.value })} className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs" />
                   </label>
                   {secondsField('Speech mulai', (selection.speechStartFrame ?? 0) / fps, (value) => updateClip({ speechStartFrame: Math.max(0, Math.round(value * fps)) }))}
                   {secondsField('Speech selesai', (selection.speechEndFrame ?? selection.durationInFrames) / fps, (value) => updateClip({ speechEndFrame: Math.max(1, Math.round(value * fps)) }))}
-                  <label className="block text-[11px] text-slate-400">
+                  <label className="block text-xs text-slate-400">
                     Asset custom PNG/SVG/sprite
                     <input value={selection.src ?? ''} onChange={(event) => updateClip({ src: event.target.value.trim() || undefined })} placeholder="assets/karakter.png" className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs" />
                   </label>
@@ -507,16 +505,16 @@ export default function TimelinePanel({
                     </div>
                   )}
                   {selection.src && !selection.sprite && (
-                    <button type="button" onClick={() => updateClip({ sprite: { columns: 4, rows: 1, fps: 12 } })} className="w-full rounded border border-slate-700 px-2 py-1.5 text-[10px] text-slate-300 hover:bg-slate-800">Jadikan sprite sheet (4×1)</button>
+                    <button type="button" onClick={() => updateClip({ sprite: { columns: 4, rows: 1, fps: 12 } })} className="w-full rounded border border-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-800">Jadikan sprite sheet (4×1)</button>
                   )}
                 </>
               )}
 
-              {!hasOverlayInspector && 'src' in selection && <p className="muted break-all text-[10px]">{selection.src}</p>}
+              {!hasOverlayInspector && 'src' in selection && <p className="muted break-all text-xs">{selection.src}</p>}
             </div>
           )}
         </aside>
       </div>
-    </section>
+    </div>
   );
 }

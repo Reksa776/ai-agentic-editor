@@ -7,3 +7,6 @@ node_modules/
 
 # Local Python venv used for the Edge TTS CLI fallback path.
 .venv/
+
+# Editor Brain (produk terpisah, berisi model besar)
+editor-brain/

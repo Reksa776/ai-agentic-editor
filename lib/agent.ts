@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { executableSearchPath, resolveExecutable } from './executables';
 import { OVERLAY_AGENT_GUIDE } from './overlays';
+import { HYPERFRAMES_AGENT_GUIDE, hyperframesLauncher } from './hyperframes';
 import { projectsRoot } from './projects';
 
 const MAX_CAPTURED_OUTPUT = 64_000;
@@ -26,9 +27,16 @@ export type AgentRunOptions = {
   label?: string;
   skills?: AgentSkill[];
   referenceNotes?: string;
+  /** The brief rejects cartoon/mascot styling: drop every cast requirement from the directives. */
+  noCartoon?: boolean;
   timeoutMs?: number;
   /** Hard cap on agent turns so a single option cannot run away. */
   maxTurns?: number;
+  /**
+   * Kill the CLI when it produces no output at all for this long (`0` disables the stall watchdog).
+   * This catches a hung gateway/MCP server without imposing a wall-clock limit on a healthy run.
+   */
+  stallTimeoutMs?: number;
   onLog?: (entry: unknown) => void;
 };
 
@@ -70,6 +78,12 @@ const MCP_TOOL_PREFIX = 'mcp__video-editor__';
  * be put back with `AGENT_OPTION_TIMEOUT_MS` / `AGENT_MAX_TURNS` in `lib/options.ts`.
  */
 export const DEFAULT_AGENT_TIMEOUT_MS = 0;
+/**
+ * A healthy option streams stream-json events continuously, so ten silent minutes means the run is
+ * hung (gateway stopped answering, MCP server wedged) rather than just slow. A stalled run is killed
+ * and reported with its own diagnostic; `AGENT_STALL_TIMEOUT_MS` overrides it, `0` disables it.
+ */
+export const DEFAULT_AGENT_STALL_TIMEOUT_MS = 10 * 60 * 1000;
 /** How often a running option reports its elapsed time so long generations are easy to monitor. */
 const HEARTBEAT_MS = 15_000;
 
@@ -77,13 +91,51 @@ const HEARTBEAT_MS = 15_000;
  * Injected into every Claude Code prompt. Built-in file tools are disabled with `--tools ""`, so the
  * agent must edit through the MCP server instead of exploring repository source (remotion/, lib/, …).
  */
+/**
+ * Concrete anti-monotony targets. Vague "vary it" advice produced 13 near-identical character clips
+ * (same character, left/right ping-pong, idle/point only), so the limits are spelled out and
+ * `review_edit` checks the same numbers on the server.
+ */
+const VARIETY_DIRECTIVE = [
+  'Variety targets (checked by review_edit):',
+  '- Something visible changes at least every 2.5s: a new layer, a pose/expression change, a keyframed move (x/y/scale/rotation) or a transition.',
+  'CAST: - Cast: use at least 2 different characters across the video; never the same character + pose in two consecutive clips; use at least 4 different poses (run, jump, celebrate, wave, point, idle) and 3 expressions.',
+  'CAST: - Character movement: most character clips longer than 2s need keyframes (walk in, hop, lean, push-in with scale) instead of standing still; do not just ping-pong between left and right.',
+  '- Graphics: at least 5 different motion-graphic presets; never the same preset twice in a row; mix lanes (upper band, left column, right column, centre).',
+  '- Backdrop: a new painted `scene` (or a camera move on the current one) every 4-7s, matching where the story is; never one backdrop for the whole video.',
+  '- Opsi 1 and Opsi 2 must not share the same layer order, characters per beat or positions.',
+].join('\n');
+
+/** Remove the cast-specific lines (tagged CAST:/CARTOON_RULE:) when the brief rejects cartoons, and untag them otherwise. */
+function castAware(text: string, noCartoon: boolean): string {
+  return text
+    .split('\n')
+    .filter((line) => !(noCartoon && /^(?:'?)(?:CAST|CARTOON_RULE): /.test(line.trim())))
+    .map((line) => line.replace(/^(\s*)(?:CAST|CARTOON_RULE): /, '$1'))
+    .join('\n');
+}
+
 const EXECUTION_DIRECTIVE = [
   'Execution rules (no turn or tool-call limit; the edit must be complete, but stay on the MCP fast path):',
   '1. Your FIRST tool call must be mcp__video-editor__get_project_context. Built-in file tools are disabled — never attempt Read, Glob, Grep, Bash, ls/find or Task, and never explore repository source (remotion/, lib/, app/, components/, mcp-server/, node_modules/).',
-  '2. Immediately after that single context call, apply the edit with mcp__video-editor__* tools. Do not write a plan and do not re-read context: reading the repository only wastes time.',
-  '3. Work until the option is actually finished: add every motion-graphic and cartoon layer the direction asks for, then check the result. Only retry a failing tool once with a corrected argument.',
-  '4. Finish with one short sentence (max 20 words). No step-by-step summary and no file listings.',
+  '2. Immediately after that single context call, apply the edit with mcp__video-editor__* tools. Read the brief excerpt first; if the prompt says the brief is longer, call get_brief for the missing section before deciding the structure.',
+  '3. You are the creative director. When ACTIVE SKILLS are listed below they are binding: follow their look, rhythm (seconds per change), caption grammar, text lanes, layout and transitions, translated to the tools you have. The subject, wording and facts still come only from the brief — never copy a skill\'s example topic or lines.',
+  '4. Before finishing call mcp__video-editor__review_edit. Fix every issue it lists (update_overlay / remove_overlay / add_*), then call it again until it reports ok or only minor notes remain.',
+  '5. Only retry a failing tool once with a corrected argument.',
+  '6. Finish with one short sentence (max 20 words). No step-by-step summary and no file listings.',
 ].join('\n');
+
+/**
+ * Claude Code receives the prompt as a single CLI argument, and Linux rejects an argument over
+ * ~128 KB. Keep a safety margin and cut on a word boundary: the instruction to read the rest of a
+ * long brief through `get_brief` is already in the prompt, so nothing important is assumed away.
+ */
+const MAX_PROMPT_ARG_CHARS = 110_000;
+function clampPrompt(value: string): string {
+  if (value.length <= MAX_PROMPT_ARG_CHARS) return value;
+  const cut = value.slice(0, MAX_PROMPT_ARG_CHARS).replace(/\s+\S*$/, '');
+  return `${cut}\n\n[… prompt context dipotong di ${MAX_PROMPT_ARG_CHARS} karakter agar tetap di bawah batas argumen CLI; brief lengkap tersedia lewat get_brief.]`;
+}
 
 /**
  * DeepSeek (and other Anthropic-compatible gateways) print a non-fatal warning when Claude Code does
@@ -376,11 +428,24 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
     );
   }
 
+  // Skills are creative context, not a straitjacket: the director applies what serves this brief and
+  // adapts the rest, otherwise every video would inherit the same structure.
   const skillBlock = (options.skills || []).length
-    ? `\nActive reusable editing skills (treat as mandatory rules):\n${options.skills!.map((skill) => `- ${skill.name}: ${skill.rule}`).join('\n')}`
+    ? [
+        '',
+        '=== ACTIVE SKILLS (binding style contract for this video) ===',
+        'Apply every rule below that the editor tools can express: tempo, change rate, text lanes and sizes, caption style, palette/accents, character staging, transitions, SFX use and the closing. Where a skill describes something the tools cannot render (e.g. a real 3D set), approximate it with backdrop plates, stickers, cartoon staging and camera keyframes instead of ignoring it.',
+        'Content still comes from the brief: a skill\'s reference topic, example lines and beat wording are never content.',
+        ...options.skills!.map((skill) => `\n--- SKILL: ${skill.name} ---\n${skill.rule.trim()}`),
+        '=== END ACTIVE SKILLS ===',
+      ].join('\n')
     : '';
-  const referenceBlock = options.referenceNotes ? `\nReference style notes: ${options.referenceNotes}` : '';
-  const system = `You are a video editing agent. Use the video-editor MCP tools to edit project ${options.projectId}. Never modify files directly.\n${EXECUTION_DIRECTIVE}\n${OVERLAY_AGENT_GUIDE}${skillBlock}${referenceBlock}\nUser request: ${options.prompt}`;
+  const referenceBlock = options.referenceNotes
+    ? `\nReference style notes (STYLE ONLY — never reuse their wording, examples or subject as content): ${options.referenceNotes}`
+    : '';
+  const system = clampPrompt(
+    `You are the director and editor of this short. Use the video-editor MCP tools to edit project ${options.projectId}. Never modify files directly.\n${EXECUTION_DIRECTIVE}\n${castAware(VARIETY_DIRECTIVE, Boolean(options.noCartoon))}\n${castAware(OVERLAY_AGENT_GUIDE, Boolean(options.noCartoon))}${hyperframesLauncher() ? `\n${HYPERFRAMES_AGENT_GUIDE}` : ''}${options.noCartoon ? '\nNO CARTOONS: this brief rejects cartoon/mascot styling. Never call add_cartoon_animation; stage characters and creatures as `scene` silhouettes.' : ''}${skillBlock}${referenceBlock}\nUser request: ${options.prompt}`,
+  );
   // 0 = run to completion: no kill timer and no `--max-turns` flag.
   const timeoutMs = typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
     ? Math.max(0, Math.round(options.timeoutMs))
@@ -388,6 +453,10 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
   const maxTurns = typeof options.maxTurns === 'number' && Number.isFinite(options.maxTurns)
     ? Math.max(0, Math.round(options.maxTurns))
     : 0;
+  // 0 = no stall watchdog either: the run is only limited by the CLI itself.
+  const stallMs = typeof options.stallTimeoutMs === 'number' && Number.isFinite(options.stallTimeoutMs)
+    ? Math.max(0, Math.round(options.stallTimeoutMs))
+    : DEFAULT_AGENT_STALL_TIMEOUT_MS;
   const timeoutLabel = timeoutMs > 0 ? formatAgentDuration(timeoutMs) : 'tanpa batas waktu';
   const turnsLabel = maxTurns > 0 ? `maks ${maxTurns} turn` : 'tanpa batas turn';
   const args = [
@@ -400,7 +469,8 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
     '--dangerously-skip-permissions',
   ];
   const searchPath = await executableSearchPath();
-  const env = { ...process.env, PATH: searchPath };
+  // A HyperFrames render is a tool call of a minute or more: give MCP tools room before the CLI gives up.
+  const env = { ...process.env, PATH: searchPath, MCP_TOOL_TIMEOUT: process.env.MCP_TOOL_TIMEOUT || '600000' };
   const startedAt = Date.now();
 
   try {
@@ -411,11 +481,21 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
       let pendingLine = '';
       let done = false;
       let timedOut = false;
+      let stalled = false;
+      /** Timestamp of the last CLI output; the stall watchdog measures silence from here. */
+      let lastActivityAt = Date.now();
       let lastTool = '';
       let loggedModel = '';
       const loggedWarnings = new Set<string>();
       const tracker = createStreamTracker();
+      const stallLabel = stallMs > 0 ? formatAgentDuration(stallMs) : 'tanpa deteksi macet';
       const elapsedMs = () => Date.now() - startedAt;
+      /** Human-readable cause for a run that stopped streaming output and had to be killed. */
+      const stallReason = () =>
+        `Claude Code CLI tidak menghasilkan output selama ${formatAgentDuration(Date.now() - lastActivityAt)} ` +
+        `(batas macet ${stallLabel}) pada ${label}, jadi prosesnya dihentikan. Ini biasanya berarti gateway/model ` +
+        `berhenti merespons atau MCP server \`video-editor\` macet — bukan warning non-fatal. ` +
+        `Periksa koneksi model/gateway, lalu set AGENT_STALL_TIMEOUT_MS untuk mengubah batasnya.`;
       const log = (stage: string, message: string, extra: Record<string, unknown> = {}) =>
         options.onLog?.({ type: 'agent-progress', label, stage, message, elapsedMs: elapsedMs(), timeoutMs, ...extra });
 
@@ -441,9 +521,10 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
             loggedModel = tracker.model;
             log('model', `${label} · model CLI: ${tracker.model}`);
           }
-          options.onLog?.(event);
+          // Tag raw stream events with the option label so the UI log can group Opsi 1 / Opsi 2.
+          options.onLog?.(event && typeof event === 'object' ? { ...event, label } : event);
         } catch {
-          options.onLog?.({ type: 'text', text: line });
+          options.onLog?.({ type: 'text', text: line, label });
         }
       };
 
@@ -455,9 +536,22 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
         emit(line);
       };
 
-      log('start', `${label} · mulai · ${timeoutLabel} · ${turnsLabel} · tool file dinonaktifkan (MCP only)`);
+      log('start', `${label} · mulai · ${timeoutLabel} · ${turnsLabel} · ${stallLabel === 'tanpa deteksi macet' ? stallLabel : `macet ${stallLabel}`} · tool file dinonaktifkan (MCP only)`);
 
       const heartbeat = setInterval(() => {
+        // Silence is the only reliable hang signal: a slow-but-working run still streams events.
+        if (!done && !stalled && stallMs > 0 && Date.now() - lastActivityAt >= stallMs) {
+          stalled = true;
+          log(
+            'timeout',
+            `${label} · MACET: tidak ada output ${formatAgentDuration(Date.now() - lastActivityAt)} ` +
+            `(batas ${stallLabel}); proses dihentikan.`,
+          );
+          child.kill('SIGTERM');
+          setTimeout(() => child.kill('SIGKILL'), 5_000).unref?.();
+          // Escalate if the child never closes, so the caller is never left waiting forever.
+          setTimeout(settleStalled, 12_000).unref?.();
+        }
         log(
           'heartbeat',
           `${label} · berjalan ${formatAgentDuration(elapsedMs())}` +
@@ -481,6 +575,27 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
           }, timeoutMs)
         : null;
 
+      /** Settle a stalled run even if the killed child never emits `close`. */
+      const settleStalled = () => {
+        if (done) return;
+        done = true;
+        if (timeout) clearTimeout(timeout);
+        clearInterval(heartbeat);
+        const reason = stallReason();
+        log('failed', `${label} · gagal setelah ${formatAgentDuration(elapsedMs())}: proses macet tanpa output`);
+        resolve(disconnected(reason, {
+          stdout,
+          stderr,
+          claudeBin,
+          mcpStatus: tracker.mcpStatus,
+          mcpTools: [...tracker.successfulTools],
+          warnings: [...tracker.warnings],
+          model: tracker.model,
+          durationMs: elapsedMs(),
+          error: 'Claude Code CLI stalled (no output)',
+        }));
+      };
+
       const emitLines = (chunk: string) => {
         pendingLine += chunk;
         const lines = pendingLine.split(/\r?\n/);
@@ -490,11 +605,13 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
 
       child.stdout.on('data', (buffer: Buffer) => {
         const chunk = buffer.toString();
+        lastActivityAt = Date.now();
         stdout = appendTail(stdout, chunk);
         emitLines(chunk);
       });
       child.stderr.on('data', (buffer: Buffer) => {
         const chunk = buffer.toString();
+        lastActivityAt = Date.now();
         stderr = appendTail(stderr, chunk);
         // stderr carries gateway warnings (e.g. unrecognized_model): report, never fail on them.
         for (const line of chunk.split(/\r?\n/)) reportWarning(line);
@@ -505,8 +622,8 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
         if (timeout) clearTimeout(timeout);
         clearInterval(heartbeat);
         const reason =
-          `Gagal menjalankan (spawn) Claude Code CLI di ${claudeBin}: ${error.message}. ` +
-          'Periksa CLAUDE_BIN, PATH server, dan izin eksekusi file.';
+          `Gagal menjalankan (spawn) Claude Code CLI di ${claudeBin} dari cwd ${appRoot}: ${error.message}. ` +
+          'Periksa CLAUDE_BIN, PATH server, APP_ROOT (working directory) dan izin eksekusi file.';
         log('failed', `${label} · gagal spawn setelah ${formatAgentDuration(elapsedMs())}: ${error.message}`);
         resolve(disconnected(reason, {
           stdout,
@@ -585,9 +702,11 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
           });
           return;
         }
-        const diagnostic = describeExitFailure({
-          code, signal, timedOut, timeoutMs, elapsedMs: durationMs, stdout, stderr, claudeBin, warnings,
-        });
+        const diagnostic = stalled
+          ? stallReason()
+          : describeExitFailure({
+              code, signal, timedOut, timeoutMs, elapsedMs: durationMs, stdout, stderr, claudeBin, warnings,
+            });
         log(
           'failed',
           `${label} · gagal dalam ${formatAgentDuration(durationMs)} · exit ${code ?? 'null'}${signal ? ` (${signal})` : ''}` +
@@ -607,7 +726,7 @@ export async function runAgentEdit(options: AgentRunOptions): Promise<AgentRunRe
           warnings,
           model,
           durationMs,
-          error: timedOut ? 'Claude Code CLI timed out' : diagnostic,
+          error: stalled ? 'Claude Code CLI stalled (no output)' : timedOut ? 'Claude Code CLI timed out' : diagnostic,
         });
       });
     });

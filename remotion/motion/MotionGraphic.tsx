@@ -3,6 +3,7 @@ import { Img, interpolate, spring } from 'remotion';
 import type { CSSProperties } from 'react';
 import type { MotionGraphicClip } from '../../types/timeline';
 import { clamp, overlayTransform, snapIn, useOverlayMotion } from './anim';
+import { Landscape } from '../scene/Landscape';
 
 type Props = {
   clip: MotionGraphicClip;
@@ -17,8 +18,13 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
   const accent = clip.accent || '#fde047';
   const textColor = clip.textColor || '#ffffff';
   const align = clip.align || 'center';
-  const body = clip.text || '';
-  const sub = clip.subtext || '';
+  const body = (clip.text || '').trim();
+  const sub = (clip.subtext || '').trim();
+  /** Text presets never render an empty/placeholder layer: no default copy, ever. */
+  const TEXT_PRESETS = ['title', 'hook', 'callout', 'kinetic', 'highlight', 'steps'];
+  if (TEXT_PRESETS.includes(clip.preset) && !body) return null;
+  // A backdrop plate without a real image must not paint an opaque dark slab over the frame.
+  if (clip.preset === 'image' && !clip.src) return null;
   /** Some entrances wipe the overlay in horizontally; keep the effect on the wrapper only. */
   const reveal: CSSProperties | undefined = motion.reveal < 0.999
     ? { clipPath: `inset(0 ${Math.round((1 - motion.reveal) * 100)}% 0 0 round ${unit * 0.02}px)` }
@@ -37,12 +43,36 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
     );
   }
 
+  // Painted environment for story beats: place, sky, weather and silhouette from the clip itself.
+  if (clip.preset === 'scene') {
+    const fade = Math.min(8, Math.floor(clip.durationInFrames / 4));
+    const local = motion.frame;
+    const fadeIn = fade ? clamp(local / fade, 0, 1) : 1;
+    const fadeOut = fade ? clamp((clip.durationInFrames - local) / fade, 0, 1) : 1;
+    return (
+      <Landscape
+        setting={clip.setting || 'mountains'}
+        mood={clip.mood || 'night'}
+        weather={clip.weather || 'none'}
+        subject={clip.subject || 'none'}
+        accent={clip.accent}
+        frame={motion.t}
+        duration={clip.durationInFrames}
+        panX={(motion.x - 50) / 50}
+        zoom={clamp(motion.scale / Math.max(0.05, clip.scale || 1), 0.5, 3)}
+        opacity={Math.min(fadeIn, fadeOut) * clip.opacity}
+        seed={clip.id}
+      />
+    );
+  }
+
   // Full-frame still from the raw asset library (footage-free scenes): cover the frame and drift
   // slowly so the plate reads as a moving background instead of a frozen screenshot.
   if (clip.preset === 'image') {
-    const driftX = Math.sin(motion.t / 150) * 12;
-    const driftY = Math.cos(motion.t / 190) * 10;
-    const zoom = (0.99 + 0.03 * clamp(motion.t / Math.max(1, clip.durationInFrames), 0, 1)) * motion.scale;
+    const driftX = Math.sin(motion.t / 150) * 16;
+    const driftY = Math.cos(motion.t / 190) * 12;
+    // A real Ken Burns push over the clip's own length, so a still plate never reads as frozen.
+    const zoom = (1.02 + 0.07 * clamp(motion.t / Math.max(1, clip.durationInFrames), 0, 1)) * motion.scale;
     return (
       <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', opacity: motion.opacity, backgroundColor: '#0b0a17' }}>
         {clip.src ? (
@@ -51,16 +81,33 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
             style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `translate(${driftX}px, ${driftY}px) scale(${zoom})` }}
           />
         ) : null}
+        {/* Scrim: keeps the headline, captions and the TikTok/IG UI band readable over any plate. */}
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background:
+              'linear-gradient(to bottom, rgba(4,3,9,.62) 0%, rgba(4,3,9,.06) 30%, rgba(4,3,9,.14) 60%, rgba(4,3,9,.66) 100%)',
+          }}
+        />
       </div>
     );
   }
 
+  // Copy blocks are sized by their own content and hug their anchor: a short line stays a compact
+  // block on one side, a long one grows across the frame. The old fixed 86%/centred block is what
+  // made every card read as the same template regardless of what it said.
+  const banner = clip.preset === 'progress' || clip.preset === 'steps';
+  const blockWidth = banner ? 86 : Math.round(Math.min(88, Math.max(38, 26 + body.length * 2.6)));
+  const anchorX = align === 'left' ? '0%' : align === 'right' ? '-100%' : '-50%';
+  // Longer copy steps down in size so it still fits the block it now defines.
+  const fit = body.length <= 12 ? 1.1 : body.length <= 20 ? 1 : body.length <= 32 ? 0.9 : 0.8;
   const wrapper: CSSProperties = {
     position: 'absolute',
     left: `${motion.x}%`,
     top: `${motion.y}%`,
-    width: '86%',
-    transform: `translate(-50%, -50%) ${overlayTransform(motion)}`,
+    width: `${blockWidth}%`,
+    transform: `translate(${anchorX}, -50%) ${overlayTransform(motion)}`,
     opacity: motion.opacity,
     textAlign: align,
     color: textColor,
@@ -122,7 +169,7 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
           </div>
           <div
             style={{
-              fontSize: unit * 0.095,
+              fontSize: unit * 0.095 * fit,
               fontWeight: 900,
               lineHeight: 1.04,
               letterSpacing: -1,
@@ -131,7 +178,7 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
               transform: `scale(${0.94 + 0.06 * clamp(punch, 0, 1)})`,
             }}
           >
-            {body || 'YOUR TITLE'}
+            {body}
           </div>
           {sub ? (
             <div
@@ -171,7 +218,7 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
           <div
             style={{
               position: 'relative',
-              fontSize: unit * 0.105,
+              fontSize: unit * 0.105 * fit,
               fontWeight: 900,
               lineHeight: 0.98,
               letterSpacing: -2,
@@ -181,7 +228,7 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
               whiteSpace: 'pre-wrap',
             }}
           >
-            {body || 'WATCH THIS'}
+            {body}
           </div>
           <Sparkle unit={unit} accent={accent} t={motion.t} />
         </div>
@@ -192,7 +239,7 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
       )}
 
       {clip.preset === 'kinetic' && (
-        <Kinetic body={body || 'KINETIC TEXT'} unit={unit} accent={accent} textColor={textColor} align={align} t={motion.t} fps={motion.fps} durationInFrames={clip.durationInFrames} />
+        <Kinetic body={body} unit={unit} accent={accent} textColor={textColor} align={align} t={motion.t} fps={motion.fps} durationInFrames={clip.durationInFrames} />
       )}
 
       {clip.preset === 'steps' && (
@@ -202,7 +249,7 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
       {clip.preset === 'progress' && (
         <div style={{ width: '100%', margin: '0 auto', textAlign: 'left', transform: `scale(${snap})` }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: unit * 0.008, fontSize: unit * 0.024, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', color: accent }}>
-            <span style={{ textShadow: '0 2px 8px rgba(0,0,0,.55)' }}>{body || 'PROGRESS'}</span>
+            <span style={{ textShadow: '0 2px 8px rgba(0,0,0,.55)' }}>{body}</span>
             <span>{Math.round(clamp(clip.progress ?? 1, 0, 1) * interpolate(motion.t, [0, 18], [0, 100], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }))}%</span>
           </div>
           <ProgressBar clip={clip} unit={unit} accent={accent} t={motion.t} />
@@ -237,8 +284,8 @@ export function MotionGraphic({ clip, resolveSrc }: Props) {
               opacity: clamp((motion.t - 18) / 6, 0, 0.9),
             }}
           />
-          <div style={{ position: 'relative', fontSize: unit * 0.075, fontWeight: 900, lineHeight: 1.05, textTransform: 'uppercase', textShadow: '0 3px 12px rgba(0,0,0,.5)' }}>
-            {body || 'KEY MOMENT'}
+          <div style={{ position: 'relative', fontSize: unit * 0.075 * fit, fontWeight: 900, lineHeight: 1.05, textTransform: 'uppercase', textShadow: '0 3px 12px rgba(0,0,0,.5)' }}>
+            {body}
           </div>
           {sub ? (
             <div style={{ position: 'relative', marginTop: unit * 0.008, fontSize: unit * 0.022, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', color: accent, opacity: barLate }}>
@@ -351,11 +398,11 @@ function Steps({ items, unit, accent, textColor, align, t, fps }: {
   t: number;
   fps: number;
 }) {
-  const items_ = items.length ? items : ['POIN SATU'];
+  if (!items.length) return null;
   const rowAlign = align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: rowAlign, gap: unit * 0.014 }}>
-      {items_.map((item, index) => {
+      {items.map((item, index) => {
         // Each row lands on its own beat (a sixteenth of the clip apart) so the list builds, not pops at once.
         const pop = spring({
           frame: t - index * Math.max(2, Math.round(fps * 0.14)),
@@ -477,7 +524,7 @@ function Callout({ clip, unit, accent, textColor, body, sub, t, enter, pulse }: 
         <span style={{ fontSize: unit * 0.05, lineHeight: 1, transform: `scale(${1 + pulse * 0.12})` }}>★</span>
         <span style={{ textAlign: 'left' }}>
           {sub ? <span style={{ display: 'block', fontSize: unit * 0.018, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', opacity: 0.7 }}>{sub}</span> : null}
-          <span style={{ display: 'block', fontSize: unit * 0.041, fontWeight: 900, lineHeight: 1.05, textTransform: 'uppercase', color: textColor === '#ffffff' ? '#090b10' : textColor }}>{body || 'DON’T MISS THIS'}</span>
+          <span style={{ display: 'block', fontSize: unit * 0.041, fontWeight: 900, lineHeight: 1.05, textTransform: 'uppercase', color: textColor === '#ffffff' ? '#090b10' : textColor }}>{body}</span>
         </span>
         <span style={{ width: unit * 0.022, height: unit * 0.022, borderRadius: '50%', background: '#090b10', opacity: 0.25 + pulse * 0.4 }} />
       </div>

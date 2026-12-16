@@ -4,7 +4,10 @@ import {
   rawAssetCatalog,
 } from '../lib/asset-bootstrap';
 import { generateSfxLibrary } from '../lib/sfx';
-import { rawAssetFolder, rawAssetLibraryRoot, syncRawAssetManifest } from '../lib/assets';
+import { rawAssetFolder, rawAssetLibraryRoot, syncRawAssetManifest, RAW_ASSET_KINDS, RAW_ASSET_ROLES, type RawAssetKind, type RawAssetRole } from '../lib/assets';
+import { detectRawAssetKind, importExternalAssets } from '../lib/asset-import';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 /**
  * Raw asset library CLI.
@@ -14,6 +17,9 @@ import { rawAssetFolder, rawAssetLibraryRoot, syncRawAssetManifest } from '../li
  *   npm run assets:sfx             only (re)generate the sound effects
  *   npm run assets:sync            rescan the folders and update the manifest (hand-added assets)
  *   npm run assets:list            print the current catalog
+ *   npm run assets:import -- --from <file|folder> [--kind sfx|overlay|image] [--tags a,b]
+ *                               [--role accent] [--category sticker] [--volume 0.4]
+ *                               [--project <id>] [--move] [--dry-run]
  */
 async function main() {
   const command = process.argv[2] || 'init';
@@ -50,6 +56,94 @@ async function main() {
     return;
   }
 
+  if (command === 'import') {
+    const args = process.argv.slice(3);
+    const flag = (name: string): string | undefined => {
+      const index = args.indexOf(`--${name}`);
+      return index >= 0 ? args[index + 1] : undefined;
+    };
+    const source = flag('from');
+    if (!source) {
+      console.error('Usage: tsx scripts/assets.ts import --from <file|folder> [--kind sfx|overlay|image] [--tags a,b] [--role accent] [--category sticker] [--volume 0.4] [--project <id>] [--move] [--dry-run]');
+      process.exitCode = 2;
+      return;
+    }
+    const kindArg = flag('kind');
+    if (kindArg && !(RAW_ASSET_KINDS as readonly string[]).includes(kindArg)) {
+      console.error(`--kind harus salah satu dari: ${RAW_ASSET_KINDS.join(', ')}`);
+      process.exitCode = 2;
+      return;
+    }
+    const roleArg = flag('role');
+    if (roleArg && !(RAW_ASSET_ROLES as readonly string[]).includes(roleArg)) {
+      console.error(`--role harus salah satu dari: ${RAW_ASSET_ROLES.join(', ')}`);
+      process.exitCode = 2;
+      return;
+    }
+    const volume = Number(flag('volume'));
+    const report = await importExternalAssets({
+      source,
+      ...(kindArg ? { kind: kindArg as RawAssetKind } : {}),
+      ...(roleArg ? { roles: [roleArg as RawAssetRole] } : {}),
+      ...(flag('category') ? { category: flag('category') } : {}),
+      ...(flag('label') ? { label: flag('label') } : {}),
+      ...(flag('id') ? { id: flag('id') } : {}),
+      ...(flag('tags') ? { tags: (flag('tags') as string).split(',').map((tag) => tag.trim()).filter(Boolean) } : {}),
+      ...(flag('volume') && Number.isFinite(volume) ? { volume } : {}),
+      ...(flag('project') ? { projectId: flag('project') } : {}),
+      move: args.includes('--move'),
+      dryRun: args.includes('--dry-run'),
+    });
+    console.log(`Library: ${report.root}${args.includes('--dry-run') ? ' (dry run, tidak ada file ditulis)' : ''}`);
+    for (const entry of report.imported) {
+      const detail = entry.asset.durationSec ? `${entry.asset.durationSec.toFixed(2)}s` : entry.asset.width ? `${entry.asset.width}x${entry.asset.height}` : '-';
+      console.log(`  + ${entry.asset.kind.padEnd(7)} ${entry.asset.id.padEnd(24)} ${detail.padEnd(9)} ${entry.file}${entry.staged ? ` → project ${entry.staged}` : ''}`);
+    }
+    for (const skip of report.skipped) console.warn(`  ! ${skip.file}: ${skip.reason}`);
+    if (report.manifest) {
+      console.log(`Manifest: ${report.manifest.assets.length} aset (${report.imported.length} baru)`);
+    }
+    return;
+  }
+
+  if (command === 'import-gudang') {
+    const args = process.argv.slice(3);
+    const dryRun = args.includes('--dry-run');
+    const root = path.resolve(args.find((arg) => !arg.startsWith('--')) || 'Gudang Aset Editor Brain/aset');
+    // Folder → label prefix. mp4 (overlay/transisi), font and ikon are not library kinds, so they are left out.
+    const packs: Array<{ folder: string; prefix: string }> = [
+      { folder: 'efek-suara', prefix: 'gsfx' },
+      { folder: 'elemen', prefix: 'gel' },
+      { folder: 'stiker-3d', prefix: 'gst' },
+      { folder: 'overlay', prefix: 'gov' },
+    ];
+    for (const pack of packs) {
+      const directory = path.join(root, pack.folder);
+      const list = JSON.parse(await fs.readFile(path.join(directory, '_daftar.json'), 'utf8')) as Array<{ file: string; nama?: string; kata?: string[] }>;
+      const byPath = new Map(list.map((entry) => [path.resolve(root, entry.file), entry]));
+      const report = await importExternalAssets({
+        source: directory,
+        dryRun,
+        filter: (file) => !path.basename(file).startsWith('_') && detectRawAssetKind(file) !== null,
+        meta: (file) => {
+          const entry = byPath.get(file);
+          const sub = path.basename(path.dirname(file));
+          const name = path.basename(file, path.extname(file));
+          return {
+            id: `${pack.prefix}-${sub === pack.folder ? '' : `${sub}-`}${name}`,
+            ...(entry?.nama ? { label: entry.nama } : {}),
+            tags: [...new Set([pack.folder, sub, ...(entry?.kata || [])].map((tag) => tag.toLowerCase().trim()).filter(Boolean))],
+            ...(pack.folder === 'efek-suara' ? {} : { category: pack.folder === 'stiker-3d' ? 'sticker-3d' : pack.folder === 'elemen' ? 'elemen' : 'overlay-frame' }),
+          };
+        },
+      });
+      console.log(`${pack.folder}: ${report.imported.length} masuk, ${report.skipped.length} dilewati${dryRun ? ' (dry run)' : ''}`);
+      for (const skip of report.skipped.slice(0, 5)) console.warn(`  ! ${skip.file}: ${skip.reason}`);
+      if (report.manifest) console.log(`  manifest: ${report.manifest.assets.length} aset`);
+    }
+    return;
+  }
+
   if (command === 'list') {
     const manifest = await currentRawAssetManifest();
     console.log(`Library: ${rawAssetLibraryRoot()} · ${manifest.assets.length} aset`);
@@ -59,7 +153,7 @@ async function main() {
     return;
   }
 
-  console.error('Usage: tsx scripts/assets.ts <init|sfx|sync|list> [--force]');
+  console.error('Usage: tsx scripts/assets.ts <init|sfx|sync|list|import|import-gudang> [--force] [--from <file|folder> ...]');
   process.exitCode = 2;
 }
 

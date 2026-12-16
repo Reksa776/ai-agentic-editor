@@ -11,8 +11,10 @@
     "ingest:cli": "tsx scripts/ingest-cli.ts",
     "assets:init": "tsx scripts/assets.ts init",
     "assets:sync": "tsx scripts/assets.ts sync",
+    "assets:import": "tsx scripts/assets.ts import",
     "assets:sfx": "tsx scripts/assets.ts sfx",
-    "assets:list": "tsx scripts/assets.ts list"
+    "assets:list": "tsx scripts/assets.ts list",
+    "assets:import-gudang": "tsx scripts/assets.ts import-gudang"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",

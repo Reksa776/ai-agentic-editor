@@ -19,7 +19,7 @@ export type ReferenceNotes = {
   warnings: string[];
   analyzedAt: string;
 };
-export type Skill = { id: string; name: string; description: string; rule: string; createdAt: string; builtin?: boolean };
+export type Skill = { id: string; name: string; description: string; rule: string; createdAt: string; builtin?: boolean; source?: 'builtin' | 'custom' | 'file' };
 export type VideoStyleAnalysis = {
   referencePath: string;
   filename: string;
@@ -27,16 +27,35 @@ export type VideoStyleAnalysis = {
   orientation: string;
   hasAudio?: boolean;
   pacing: { label: string; cutsPerMinute: number; note: string };
+  beatSeconds: number;
+  transition?: string;
   motionGraphics: string[];
   cartoonStyle: string;
   narrationTone: string;
   layoutCues: string[];
+  typography?: string;
+  palette: string[];
+  antiMonotony: string[];
   summary: string;
-  source: 'openai' | 'heuristic';
+  source: 'claude' | 'openai' | 'heuristic';
+  framesRead?: number;
   frames: string[];
   frameUrls: string[];
+  contactSheet?: string;
+  contactSheetUrl?: string;
+  agent?: { bin: string; model?: string; durationMs: number; framesRead: number; toolCalls: number };
   warnings: string[];
   analyzedAt: string;
+};
+export type SkillRunSnapshot = {
+  status: 'idle' | 'running' | 'done' | 'error';
+  running: boolean;
+  message?: string;
+  analysis?: VideoStyleAnalysis;
+  skill?: Skill;
+  reference?: ReferenceNotes;
+  skillFile?: string;
+  error?: string;
 };
 export type VoiceOverSettings = {
   enabled: boolean;
@@ -54,8 +73,8 @@ export type VoiceOverInfo = {
   voice: string;
   script: string;
   durationSec: number;
-  /** `auto` = narasi disusun dari prompt; `manual` = naskah tulisan user. */
-  scriptSource?: 'auto' | 'manual';
+  /** `auto` = penyusun lokal, `ai` = naskah ditulis AI dari brief, `manual` = naskah tulisan user. */
+  scriptSource?: 'auto' | 'ai' | 'manual';
   synthetic: boolean;
   warning?: string;
 };

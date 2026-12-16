@@ -1,0 +1,35 @@
+Semua font di aset/font/ pakai SIL Open Font License 1.1 (file OFL.txt ada di tiap folder font).
+Boleh dipake di video komersial, boleh dibagiin bareng pack ini. Gak boleh dijual font-nya doang.
+
+anton
+archivo
+archivoblack
+bebasneue
+bricolagegrotesque
+bungee
+caveat
+dmsans
+dmserifdisplay
+fraunces
+instrumentserif
+inter
+kalam
+lexend
+lobster
+lora
+manrope
+montserrat
+nunito
+oswald
+outfit
+pacifico
+playfairdisplay
+plusjakartasans
+poppins
+righteous
+rubik
+shrikhand
+sora
+spacegrotesk
+syne
+unbounded

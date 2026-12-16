@@ -1,0 +1,574 @@
+[
+{
+"file": "elemen/tombol/klik-link-di-bawah-lime.png",
+"nama": "klik-link-di-bawah-lime",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"klik link di bawah"
+]
+},
+{
+"file": "elemen/tombol/klik-link-di-bawah-putih.png",
+"nama": "klik-link-di-bawah-putih",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"klik link di bawah"
+]
+},
+{
+"file": "elemen/tombol/klik-link-di-bawah-merah.png",
+"nama": "klik-link-di-bawah-merah",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"klik link di bawah"
+]
+},
+{
+"file": "elemen/tombol/cek-link-di-bio-hitam.png",
+"nama": "cek-link-di-bio-hitam",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"cek link di bio"
+]
+},
+{
+"file": "elemen/tombol/cek-link-di-bio-lime.png",
+"nama": "cek-link-di-bio-lime",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"cek link di bio"
+]
+},
+{
+"file": "elemen/tombol/order-sekarang-lime.png",
+"nama": "order-sekarang-lime",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"order sekarang"
+]
+},
+{
+"file": "elemen/tombol/order-sekarang-merah.png",
+"nama": "order-sekarang-merah",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"order sekarang"
+]
+},
+{
+"file": "elemen/tombol/pesan-sekarang.png",
+"nama": "pesan-sekarang",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"pesan sekarang"
+]
+},
+{
+"file": "elemen/tombol/daftar-sekarang.png",
+"nama": "daftar-sekarang",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"daftar sekarang"
+]
+},
+{
+"file": "elemen/tombol/simpan-video-ini.png",
+"nama": "simpan-video-ini",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"<!-- @license lucide-static v1.81.0 - isc -->\n<svg\n  class=\"lucide lucide-bookmark\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"62\"\n  height=\"62\"\n  viewbox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentcolor\"\n  stroke-width=\"2.6\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578a1 1 0 0 1 5 20v5a2 2 0 0 1 2-2z\" />\n</svg>\n simpan video ini"
+]
+},
+{
+"file": "elemen/tombol/follow-buat-part-2.png",
+"nama": "follow-buat-part-2",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"follow buat part 2"
+]
+},
+{
+"file": "elemen/tombol/komen-mau.png",
+"nama": "komen-mau",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"komen"
+]
+},
+{
+"file": "elemen/tombol/share-ke-temen.png",
+"nama": "share-ke-temen",
+"kata": [
+"tombol",
+"ajakan",
+"CTA",
+"share ke temen lu"
+]
+},
+{
+"file": "elemen/coretan/panah-coret-bawah-putih.png",
+"nama": "panah-coret-bawah-putih",
+"kata": [
+"panah",
+"coretan",
+"nunjuk",
+"bawah",
+"putih"
+]
+},
+{
+"file": "elemen/coretan/panah-coret-kanan-putih.png",
+"nama": "panah-coret-kanan-putih",
+"kata": [
+"panah",
+"coretan",
+"nunjuk",
+"kanan",
+"putih"
+]
+},
+{
+"file": "elemen/coretan/panah-coret-kiri-putih.png",
+"nama": "panah-coret-kiri-putih",
+"kata": [
+"panah",
+"coretan",
+"nunjuk",
+"kiri",
+"putih"
+]
+},
+{
+"file": "elemen/coretan/panah-coret-atas-putih.png",
+"nama": "panah-coret-atas-putih",
+"kata": [
+"panah",
+"coretan",
+"nunjuk",
+"atas",
+"putih"
+]
+},
+{
+"file": "elemen/coretan/lingkaran-coret-putih.png",
+"nama": "lingkaran-coret-putih",
+"kata": [
+"lingkaran",
+"coretan",
+"sorot",
+"putih"
+]
+},
+{
+"file": "elemen/coretan/garis-bawah-coret-putih.png",
+"nama": "garis-bawah-coret-putih",
+"kata": [
+"garis bawah",
+"coretan",
+"tekankan",
+"putih"
+]
+},
+{
+"file": "elemen/coretan/zigzag-coret-putih.png",
+"nama": "zigzag-coret-putih",
+"kata": [
+"zigzag",
+"coretan",
+"energi",
+"putih"
+]
+},
+{
+"file": "elemen/coretan/panah-coret-bawah-merah.png",
+"nama": "panah-coret-bawah-merah",
+"kata": [
+"panah",
+"coretan",
+"nunjuk",
+"bawah",
+"merah"
+]
+},
+{
+"file": "elemen/coretan/panah-coret-kanan-merah.png",
+"nama": "panah-coret-kanan-merah",
+"kata": [
+"panah",
+"coretan",
+"nunjuk",
+"kanan",
+"merah"
+]
+},
+{
+"file": "elemen/coretan/panah-coret-kiri-merah.png",
+"nama": "panah-coret-kiri-merah",
+"kata": [
+"panah",
+"coretan",
+"nunjuk",
+"kiri",
+"merah"
+]
+},
+{
+"file": "elemen/coretan/panah-coret-atas-merah.png",
+"nama": "panah-coret-atas-merah",
+"kata": [
+"panah",
+"coretan",
+"nunjuk",
+"atas",
+"merah"
+]
+},
+{
+"file": "elemen/coretan/lingkaran-coret-merah.png",
+"nama": "lingkaran-coret-merah",
+"kata": [
+"lingkaran",
+"coretan",
+"sorot",
+"merah"
+]
+},
+{
+"file": "elemen/coretan/garis-bawah-coret-merah.png",
+"nama": "garis-bawah-coret-merah",
+"kata": [
+"garis bawah",
+"coretan",
+"tekankan",
+"merah"
+]
+},
+{
+"file": "elemen/coretan/zigzag-coret-merah.png",
+"nama": "zigzag-coret-merah",
+"kata": [
+"zigzag",
+"coretan",
+"energi",
+"merah"
+]
+},
+{
+"file": "elemen/bubble/bubble-komentar-putih.png",
+"nama": "bubble-komentar-putih",
+"kata": [
+"komentar",
+"bubble",
+"balas komentar",
+"kosong"
+]
+},
+{
+"file": "elemen/bubble/bubble-komentar-gelap.png",
+"nama": "bubble-komentar-gelap",
+"kata": [
+"komentar",
+"bubble",
+"gelap",
+"kosong"
+]
+},
+{
+"file": "elemen/bubble/chat-kiri-abu.png",
+"nama": "chat-kiri-abu",
+"kata": [
+"chat",
+"pesan masuk",
+"kiri",
+"kosong"
+]
+},
+{
+"file": "elemen/bubble/chat-kanan-hijau.png",
+"nama": "chat-kanan-hijau",
+"kata": [
+"chat",
+"pesan keluar",
+"kanan",
+"kosong"
+]
+},
+{
+"file": "elemen/bubble/kartu-notif.png",
+"nama": "kartu-notif",
+"kata": [
+"notif",
+"kartu",
+"pemberitahuan",
+"kosong"
+]
+},
+{
+"file": "elemen/name-tag/name-tag-lime.png",
+"nama": "name-tag-lime",
+"kata": [
+"name tag",
+"lower third",
+"nama",
+"kosong"
+]
+},
+{
+"file": "elemen/name-tag/name-tag-putih.png",
+"nama": "name-tag-putih",
+"kata": [
+"name tag",
+"lower third",
+"nama",
+"kosong"
+]
+},
+{
+"file": "elemen/name-tag/name-tag-kaca.png",
+"nama": "name-tag-kaca",
+"kata": [
+"name tag",
+"lower third",
+"nama",
+"kosong"
+]
+},
+{
+"file": "elemen/name-tag/name-tag-gradasi.png",
+"nama": "name-tag-gradasi",
+"kata": [
+"name tag",
+"lower third",
+"nama",
+"kosong"
+]
+},
+{
+"file": "elemen/label/label-baru.png",
+"nama": "label-baru",
+"kata": [
+"label",
+"baru"
+]
+},
+{
+"file": "elemen/label/label-tips.png",
+"nama": "label-tips",
+"kata": [
+"label",
+"tips"
+]
+},
+{
+"file": "elemen/label/label-fakta.png",
+"nama": "label-fakta",
+"kata": [
+"label",
+"fakta"
+]
+},
+{
+"file": "elemen/label/label-wajib-tau.png",
+"nama": "label-wajib-tau",
+"kata": [
+"label",
+"wajib tau"
+]
+},
+{
+"file": "elemen/label/label-stop.png",
+"nama": "label-stop",
+"kata": [
+"label",
+"stop!"
+]
+},
+{
+"file": "elemen/label/label-hot.png",
+"nama": "label-hot",
+"kata": [
+"label",
+"hot"
+]
+},
+{
+"file": "elemen/label/label-promo.png",
+"nama": "label-promo",
+"kata": [
+"label",
+"promo"
+]
+},
+{
+"file": "elemen/label/label-terbatas.png",
+"nama": "label-terbatas",
+"kata": [
+"label",
+"terbatas"
+]
+},
+{
+"file": "elemen/label/label-gratis.png",
+"nama": "label-gratis",
+"kata": [
+"label",
+"gratis"
+]
+},
+{
+"file": "elemen/label/label-tahukah-kamu.png",
+"nama": "label-tahukah-kamu",
+"kata": [
+"label",
+"tahukah kamu?"
+]
+},
+{
+"file": "elemen/label/label-part-1.png",
+"nama": "label-part-1",
+"kata": [
+"label",
+"part 1"
+]
+},
+{
+"file": "elemen/label/label-part-2.png",
+"nama": "label-part-2",
+"kata": [
+"label",
+"part 2"
+]
+},
+{
+"file": "elemen/label/label-part-3.png",
+"nama": "label-part-3",
+"kata": [
+"label",
+"part 3"
+]
+},
+{
+"file": "elemen/nomor/nomor-01.png",
+"nama": "nomor-01",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"1"
+]
+},
+{
+"file": "elemen/nomor/nomor-02.png",
+"nama": "nomor-02",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"2"
+]
+},
+{
+"file": "elemen/nomor/nomor-03.png",
+"nama": "nomor-03",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"3"
+]
+},
+{
+"file": "elemen/nomor/nomor-04.png",
+"nama": "nomor-04",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"4"
+]
+},
+{
+"file": "elemen/nomor/nomor-05.png",
+"nama": "nomor-05",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"5"
+]
+},
+{
+"file": "elemen/nomor/nomor-06.png",
+"nama": "nomor-06",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"6"
+]
+},
+{
+"file": "elemen/nomor/nomor-07.png",
+"nama": "nomor-07",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"7"
+]
+},
+{
+"file": "elemen/nomor/nomor-08.png",
+"nama": "nomor-08",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"8"
+]
+},
+{
+"file": "elemen/nomor/nomor-09.png",
+"nama": "nomor-09",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"9"
+]
+},
+{
+"file": "elemen/nomor/nomor-10.png",
+"nama": "nomor-10",
+"kata": [
+"nomor",
+"daftar",
+"poin",
+"10"
+]
+}
+]
